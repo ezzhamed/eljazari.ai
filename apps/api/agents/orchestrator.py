@@ -70,6 +70,26 @@ def _make_event(
     }
 
 
+def _finished_event(project_id: str, values: dict[str, Any]) -> dict[str, Any]:
+    """`pipeline_complete`, or `pipeline_failed` when the graph gave up on the way.
+
+    The graph also ends when no catalogue parts fit the design, the model cannot
+    be built or the code never passes the safety check. Those runs used to be
+    reported as complete, with every stage ticked and no reason.
+    """
+    if values.get("monitor_report") is None:
+        errors = values.get("errors") or []
+        reason = str(errors[-1]) if errors else None
+        if reason is None and values.get("generated_code") and values.get("safety_passed") is False:
+            reason = (
+                "The mission code did not pass the safety check, and rewriting it did not help."
+            )
+        if reason:
+            log.warning("orchestrator.run.failed", project_id=project_id, reason=reason)
+            return _make_event(project_id, "pipeline_failed", data={"reason": reason})
+    return _make_event(project_id, "pipeline_complete")
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Orchestrator
 # ─────────────────────────────────────────────────────────────────────────────
@@ -168,7 +188,7 @@ class Orchestrator:
                 )
             else:
                 log.info("orchestrator.run.complete", project_id=project_id)
-                yield _make_event(project_id, "pipeline_complete")
+                yield _finished_event(project_id, current.values)
 
     async def resume(
         self,
@@ -206,7 +226,7 @@ class Orchestrator:
                 )
             else:
                 log.info("orchestrator.resume.complete", project_id=project_id)
-                yield _make_event(project_id, "pipeline_complete")
+                yield _finished_event(project_id, current.values)
 
     async def approve(
         self,
@@ -224,17 +244,18 @@ class Orchestrator:
             phase = None
         if approved is None:
             approved = True
+        named_phase = phase if isinstance(phase, str) else None
         if not approved:
             await self.reject(
                 project_id,
-                phase=await self._resolve_phase(project_id, phase),
+                phase=await self._resolve_phase(project_id, named_phase),
                 feedback=feedback,
             )
             return
 
         async with self._graph_context() as graph:
             config = {"configurable": {"thread_id": project_id}}
-            resolved_phase = await self._resolve_phase(project_id, phase)
+            resolved_phase = await self._resolve_phase(project_id, named_phase)
 
             patch: dict[str, Any] = {
                 "human_approval_needed": False,
@@ -262,7 +283,9 @@ class Orchestrator:
             config = {"configurable": {"thread_id": project_id}}
 
             patch: dict[str, Any] = {
-                "human_approval_needed": False,
+                # The review node reads False as an approval, which would fly the
+                # code that was just turned down.
+                "human_approval_needed": True,
                 "human_feedback": feedback,
             }
             if phase == "design":

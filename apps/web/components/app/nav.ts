@@ -1,47 +1,26 @@
-import {
-  BarChart3,
-  Box,
-  Code2,
-  Gamepad2,
-  LayoutDashboard,
-  Layers,
-  Radar,
-  type LucideIcon,
-} from 'lucide-react'
+import { AlignLeft, BarChart3, Box, Code2, FileCheck2, Gamepad2, Navigation, type LucideIcon } from 'lucide-react'
 import type { StageId } from '@/lib/pipeline'
 
 export interface NavItem {
   href: string
   label: string
   icon: LucideIcon
-  /** Pipeline stages this page shows; its nav entry carries their status. */
+  /** Pipeline stages this tab shows; it carries their status. */
   stages?: StageId[]
 }
 
-export const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
-  {
-    title: 'Run',
-    items: [{ href: '/dashboard', label: 'Overview', icon: LayoutDashboard }],
-  },
-  {
-    title: 'Pipeline',
-    items: [
-      { href: '/dashboard/design', label: 'Design', icon: Layers, stages: ['design'] },
-      { href: '/dashboard/viewer', label: '3D model', icon: Box, stages: ['urdf_conversion'] },
-      { href: '/dashboard/code', label: 'Code & safety', icon: Code2, stages: ['code_generation', 'safety_check'] },
-      { href: '/dashboard/simulate', label: 'Simulation', icon: Radar, stages: ['simulation'] },
-      { href: '/dashboard/monitor', label: 'Performance', icon: BarChart3, stages: ['monitoring'] },
-    ],
-  },
-  {
-    title: 'Operations',
-    items: [{ href: '/dashboard/gcs', label: 'Ground control', icon: Gamepad2 }],
-  },
+/** The panel's tabs, in the order a run fills them. */
+export const NAV_ITEMS: NavItem[] = [
+  { href: '/dashboard', label: 'Summary', icon: AlignLeft },
+  { href: '/dashboard/design', label: 'Review', icon: FileCheck2, stages: ['design'] },
+  { href: '/dashboard/viewer', label: 'CAD Explorer', icon: Box, stages: ['urdf_conversion'] },
+  { href: '/dashboard/code', label: 'mission.py', icon: Code2, stages: ['code_generation', 'safety_check'] },
+  { href: '/dashboard/simulate', label: 'Flight', icon: Navigation, stages: ['simulation'] },
+  { href: '/dashboard/monitor', label: 'Report', icon: BarChart3, stages: ['monitoring'] },
+  { href: '/dashboard/gcs', label: 'Ground control', icon: Gamepad2 },
 ]
 
-export const NAV_ITEMS = NAV_SECTIONS.flatMap((section) => section.items)
-
-/** The nav entry for a path: exact match first, then the longest prefix. */
+/** The tab for a path: exact match first, then the longest prefix. */
 export function navItemFor(pathname: string): NavItem | undefined {
   return (
     NAV_ITEMS.find((item) => item.href === pathname) ??

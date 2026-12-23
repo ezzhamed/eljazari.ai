@@ -24,4 +24,4 @@ The exporter includes tracked source and non-ignored new source files, excludes 
 
 Manufacturer data is imported privately using [Local component data](LOCAL_COMPONENT_DATA.md). It is excluded from source exports and Docker image build contexts. A clean clone needs that import for sourced-model tests and accepted simulation flights.
 
-The API and packages report `0.1.0-alpha.1`. Create a release tag only after the final candidate checks pass. Historical reports are not proof that a later commit passes.
+The API and packages report `2.0.0`. Create a release tag only after the final candidate checks pass. Historical reports are not proof that a later commit passes.

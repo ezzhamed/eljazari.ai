@@ -1179,8 +1179,31 @@ async def run_simulation(state: ElJazariState) -> dict[str, Any]:
             "agent_logs": [_log_entry("test_agent", "error", "No code available for simulation")],
         }
 
+    from utils.sitl_runtime import SimulatorUnavailableError
+
     try:
-        agent = SimulationTestAgent()
+        try:
+            agent = SimulationTestAgent()
+        except SimulatorUnavailableError as exc:
+            # Rewriting the mission cannot install a simulator, and each rewrite
+            # is a model call somebody may be paying for.
+            log.warning("run_simulation.no_simulator", error=str(exc), project_id=project_id)
+            reason = (
+                "The API server has no PX4/Gazebo simulator it can start, so nothing flew. "
+                "The design and the mission code are kept. Run scripts/doctor.py on the server "
+                "for the cause."
+            )
+            return {
+                **reset,
+                "simulation_status": "blocked",
+                "simulation_block_reason": reason,
+                "evaluation_status": "skipped",
+                "evaluation_skip_reason": reason,
+                "mission_error": reason,
+                "simulation_warnings": [reason],
+                "current_phase": "run_simulation",
+                "agent_logs": [_log_entry("test_agent", "blocked", reason)],
+            }
 
         # Push each telemetry sample to the browser as it is measured.
         # Previously every point was delivered in one burst after the flight
@@ -1544,6 +1567,10 @@ async def generate_monitor_report(state: ElJazariState) -> dict[str, Any]:
                 "resolved_drone_sha256": attestation.get("resolved_spec_sha256"),
                 "flight_model_bundle_sha256": attestation.get("bundle_sha256"),
                 "simulated_total_mass_kg": attestation.get("simulated_total_mass_kg"),
+                # From the catalogue parts; the design's own figure is a rough estimate.
+                "hover_endurance_min": (state.get("real_performance") or {}).get(
+                    "hover_endurance_min"
+                ),
                 "identity_attested": bool(
                     acceptance and acceptance.get("generated_identity_attested")
                 ),

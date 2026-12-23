@@ -316,7 +316,10 @@ def capture_environment(settings: Any) -> dict[str, Any]:
         memory_gb: float | None = round(psutil.virtual_memory().total / 1e9, 1)
     except ImportError:
         memory_gb = None
-    models = [settings.ollama_design_model, settings.ollama_code_model, settings.ollama_eval_model]
+    from services.llm_config import current_llm_config
+
+    llm = current_llm_config()
+    names = {role: llm.model_for(role) for role in ("design", "code", "eval")}
     return {
         "captured_at": dt.datetime.now(dt.UTC).isoformat(),
         "host": {
@@ -329,10 +332,14 @@ def capture_environment(settings: Any) -> dict[str, Any]:
         },
         "git": _git_state(),
         "llm": {
-            "design_model": settings.ollama_design_model,
-            "code_model": settings.ollama_code_model,
-            "eval_model": settings.ollama_eval_model,
-            "ollama": _ollama_state(settings.ollama_base_url.rstrip("/"), models),
+            "provider": llm.provider,
+            "design_model": names["design"],
+            "code_model": names["code"],
+            "eval_model": names["eval"],
+            # Digests exist only for local models; a cloud name can change behind it.
+            "ollama": _ollama_state(llm.base_url, list(names.values()))
+            if llm.spec.is_local
+            else None,
         },
         "simulator": _simulator_state(settings),
         "pipeline": {

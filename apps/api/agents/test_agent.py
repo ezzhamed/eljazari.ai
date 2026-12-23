@@ -10,20 +10,22 @@ Reference: Closed-Loop UAV (arxiv:2507.01930) — 85% success, 98.5% completenes
 import asyncio
 import json
 import logging
+import math
 import re
 import time
 from typing import Any, Callable, Coroutine
 
-from langchain_ollama import OllamaLLM
 from pydantic import BaseModel, Field
 
 from config.settings import settings
+from pipelines.flight_conformance import MissionUnreadable, read_commanded_mission
 from pipelines.semantic_converter import (
     SemanticConverter,
     SemanticObservation,
     TelemetryData,
 )
 from services.gazebo_service import GazeboService
+from services.llm_service import RoleLLM, llm_budget_s
 from services.px4_service import PX4Service
 
 logger = logging.getLogger(__name__)
@@ -31,6 +33,30 @@ LLM_TIMEOUT_S = 20
 MISSION_TIMEOUT_MIN_S = 60.0
 MISSION_TIMEOUT_HEADROOM_S = 60.0
 MISSION_TIMEOUT_MAX_S = 600.0
+
+
+def _commanded_flight_s(code: str) -> float:
+    """An ample time for the mission the code uploads, or 0 when it is unreadable.
+
+    «hover there for 10 seconds» gave a 40 m flight at 20 m altitude 70 s in all.
+    The record ended 0.6 s after touchdown, before PX4 disarmed.
+    """
+    try:
+        mission = read_commanded_mission(code or "")
+    except MissionUnreadable:
+        return 0.0
+    route = [(0.0, 0.0), *((w.north_m, w.east_m) for w in mission.waypoints), (0.0, 0.0)]
+    across_m = sum(math.dist(a, b) for a, b in zip(route, route[1:]))
+    top_m = max(mission.takeoff_alt_m, *(w.alt_m for w in mission.waypoints))
+    # Slower than flown: 5 m/s legs, 1.3 m/s climb and 1 m/s landing in SITL, and
+    # 20 s before takeoff and 15 s after touchdown.
+    return (
+        35.0
+        + top_m / 1.0
+        + top_m / 0.7
+        + across_m / 3.0
+        + sum(4.0 + w.loiter_s for w in mission.waypoints)
+    )
 
 
 def encode_observation_text(text: str) -> str:
@@ -150,12 +176,7 @@ class SimulationTestAgent:
     """
 
     def __init__(self) -> None:
-        self.eval_llm = OllamaLLM(
-            base_url=settings.ollama_base_url,
-            model=settings.ollama_eval_model,
-            temperature=0.0,  # deterministic evaluation
-            client_kwargs={"timeout": LLM_TIMEOUT_S},
-        )
+        self.eval_llm = RoleLLM("eval", temperature=0.0, timeout_s=LLM_TIMEOUT_S)
         self.gazebo = GazeboService()
         self.px4 = PX4Service()
         self.converter = SemanticConverter(sample_every=5)
@@ -291,7 +312,9 @@ class SimulationTestAgent:
                 f"Observations ({len(observations)}):\n{obs_text}\n\n"
                 "Evaluation:"
             )
-            raw = await asyncio.wait_for(self.eval_llm.ainvoke(prompt), timeout=LLM_TIMEOUT_S)
+            raw = await asyncio.wait_for(
+                self.eval_llm.ainvoke(prompt), timeout=llm_budget_s(LLM_TIMEOUT_S)
+            )
             result = self._parse_evaluation(raw)
             if result.score <= 0.0 and not result.reason.strip():
                 result = self._rule_based_evaluation([str(o) for o in observations])
@@ -342,7 +365,9 @@ class SimulationTestAgent:
         )
 
         try:
-            raw = await asyncio.wait_for(self.eval_llm.ainvoke(prompt), timeout=LLM_TIMEOUT_S)
+            raw = await asyncio.wait_for(
+                self.eval_llm.ainvoke(prompt), timeout=llm_budget_s(LLM_TIMEOUT_S)
+            )
             result = self._parse_evaluation(raw)
             if result.score <= 0.0 and not result.reason.strip():
                 return self._rule_based_evaluation([o.description for o in observations])
@@ -684,7 +709,7 @@ class SimulationTestAgent:
             candidates.append(float(match.group(1)))
 
         requested = max(candidates, default=float(settings.max_altitude_m) * 2.0)
-        with_headroom = requested + MISSION_TIMEOUT_HEADROOM_S
+        with_headroom = max(requested + MISSION_TIMEOUT_HEADROOM_S, _commanded_flight_s(code))
         return min(max(with_headroom, MISSION_TIMEOUT_MIN_S), MISSION_TIMEOUT_MAX_S)
 
 

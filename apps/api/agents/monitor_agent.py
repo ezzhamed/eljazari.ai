@@ -16,9 +16,8 @@ import re
 from typing import Any
 
 import structlog
-from langchain_ollama import OllamaLLM
 
-from config.settings import settings
+from services.llm_service import RoleLLM, llm_budget_s
 from .monitor_models import (
     IssueRecord,
     MissionMetrics,
@@ -116,12 +115,8 @@ class _EvalTools:
                         )
                     )
                 else:
-                    optimal = (
-                        (points[-1][0] - points[0][0]) ** 2
-                        + (points[-1][1] - points[0][1]) ** 2
-                        + (points[-1][2] - points[0][2]) ** 2
-                    ) ** 0.5
-                    efficiencies.append(optimal / max(distance, 0.01))
+                    optimal = _EvalTools._shortest_route_m(points, result.get("waypoints") or [])
+                    efficiencies.append(min(1.0, optimal / max(distance, 0.01)))
 
             for waypoint in result.get("waypoints", []):
                 closest = min(
@@ -156,6 +151,24 @@ class _EvalTools:
             "north_span_m": round(statistics.mean(north_spans), 2) if north_spans else 0.0,
             "east_span_m": round(statistics.mean(east_spans), 2) if east_spans else 0.0,
         }
+
+    @staticmethod
+    def _shortest_route_m(points: list[tuple[float, float, float]], waypoints: list[dict]) -> float:
+        """The least distance that climbs, visits every waypoint, returns and lands.
+
+        The straight line from the first sample to the last was used before. It is
+        zero for every flight that lands where it took off, so a perfect hover scored
+        0 and was told to plan a shorter path.
+        """
+        start, end = points[0], points[-1]
+        top = max(point[2] for point in points)
+        ground = [
+            start[:2],
+            *((float(w.get("north_m", 0)), float(w.get("east_m", 0))) for w in waypoints),
+            end[:2],
+        ]
+        across = sum(math.dist(a, b) for a, b in zip(ground, ground[1:]))
+        return (top - start[2]) + across + (top - end[2])
 
     @staticmethod
     def _coverage_path_quality(
@@ -418,12 +431,7 @@ class MonitorAgent:
     """ReActEval-based performance monitor for eljazari.ai simulation results."""
 
     def __init__(self) -> None:
-        self.llm = OllamaLLM(
-            base_url=settings.ollama_base_url,
-            model=settings.ollama_default_model,
-            temperature=0.2,
-            client_kwargs={"timeout": LLM_TIMEOUT_S},
-        )
+        self.llm = RoleLLM("default", temperature=0.2, timeout_s=LLM_TIMEOUT_S)
 
     async def run(
         self,
@@ -508,6 +516,10 @@ class MonitorAgent:
         history = ""
         used_actions: set[str] = set()
         llm_fallback_reason: str | None = None
+        if not any(r.get("mission_started") or r.get("telemetry") for r in results):
+            # Nothing flew, so there is nothing for a model to choose or weigh; the
+            # calls only cost the user minutes locally or money at a provider.
+            llm_fallback_reason = "no_flight"
 
         tools_desc = (
             "Available tools:\n"
@@ -532,7 +544,9 @@ class MonitorAgent:
             action_input: dict[str, Any] = {}
             if llm_fallback_reason is None:
                 try:
-                    raw = await asyncio.wait_for(self.llm.ainvoke(prompt), timeout=LLM_TIMEOUT_S)
+                    raw = await asyncio.wait_for(
+                        self.llm.ainvoke(prompt), timeout=llm_budget_s(LLM_TIMEOUT_S)
+                    )
                     parsed = self._parse_json(raw)
                     suggested_action = parsed.get("action")
                     if (
@@ -712,7 +726,9 @@ class MonitorAgent:
         )
 
         try:
-            raw = await asyncio.wait_for(self.llm.ainvoke(prompt), timeout=LLM_TIMEOUT_S)
+            raw = await asyncio.wait_for(
+                self.llm.ainvoke(prompt), timeout=llm_budget_s(LLM_TIMEOUT_S)
+            )
             data = self._parse_json(raw)
             recommendations = [str(item) for item in data.get("recommendations", [])][:8]
             strengths = [str(item) for item in data.get("strengths", [])][:6]
@@ -784,22 +800,21 @@ class MonitorAgent:
                 )
             )
         elif metrics.path_efficiency < 0.7:
-            recommendations.append("Optimise flight path - use shortest-path planning.")
+            recommendations.append(
+                "The aircraft flew further than its route needs; look for detours or overshoot in the flight path."
+            )
             issues.append(
                 IssueRecord(
                     category="path",
                     severity="high",
                     description=f"Path efficiency {metrics.path_efficiency:.2f} below threshold 0.70",
-                    suggestion="Apply RRT* or A* path planning.",
+                    suggestion="Compare the flown path with the commanded waypoints.",
                 )
             )
         else:
             if is_coverage_mission:
                 strengths.append(
                     "Coverage-style path was recognised, so the route is judged as a survey loop instead of a straight-line trip."
-                )
-                recommendations.append(
-                    "Next monitor upgrade: report requested-vs-actual square size, corner error, lap count, and cruise-speed consistency from telemetry."
                 )
             else:
                 strengths.append("Path efficiency is acceptable.")

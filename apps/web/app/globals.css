@@ -4,23 +4,22 @@
 
 @layer base {
   :root {
-    /* Neutral charcoal with a warm-sand accent (the eljazari portrait).
-       Three surface levels: page, panel (--surface), card (--card), and a
-       raised level for popovers and active items. */
-    --background: 0 0% 4%;
-    --foreground: 0 0% 95%;
-    --surface: 0 0% 5.5%;
-    --card: 0 0% 7%;
+    --font-inter: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui;
+    --font-cairo: "Cairo", "Segoe UI", Tahoma;
+    --background: 0 0% 9%;
+    --foreground: 0 0% 93%;
+    --surface: 0 0% 7.5%;
+    --card: 0 0% 11.5%;
     --card-foreground: 0 0% 95%;
-    --surface-raised: 0 0% 10%;
-    --popover: 0 0% 8%;
+    --surface-raised: 0 0% 16%;
+    --popover: 0 0% 13%;
     --popover-foreground: 0 0% 95%;
-    --primary: 36 34% 62%;
-    --primary-foreground: 30 30% 8%;
+    --primary: 0 0% 96%;
+    --primary-foreground: 0 0% 7%;
     --secondary: 0 0% 12%;
     --secondary-foreground: 0 0% 95%;
     --muted: 0 0% 12%;
-    --muted-foreground: 0 0% 58%;
+    --muted-foreground: 0 0% 60%;
     --accent: 0 0% 13%;
     --accent-foreground: 0 0% 95%;
     --destructive: 0 62% 58%;
@@ -31,10 +30,13 @@
     --warning-foreground: 38 60% 8%;
     --info: 212 55% 64%;
     --info-foreground: 212 50% 8%;
-    --border: 0 0% 14%;
-    --input: 0 0% 16%;
-    --ring: 36 34% 62%;
+    --border: 0 0% 17%;
+    --input: 0 0% 18%;
+    --ring: 213 100% 72%;
     --radius: 0.75rem;
+    --window: 0 0% 10%;
+    --chat: 0 0% 8.5%;
+    --link: 213 92% 70%;
   }
 }
 
@@ -55,6 +57,44 @@
   .eyebrow {
     @apply text-2xs font-semibold uppercase tracking-[0.14em] text-muted-foreground;
   }
+  /* Icon button in a bar. */
+  .tool {
+    @apply inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/60 transition-colors hover:bg-white/[.07] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-35;
+  }
+  .tool[aria-pressed='true'], .tool[data-state='open'] { @apply bg-white/[.09] text-white; }
+  .tool svg { width: 15px; height: 15px; }
+  /* Full-width row in the sidebar and dialogs. */
+  .nav-row {
+    @apply flex h-9 w-full items-center gap-2.5 rounded-lg px-3 text-start text-[13px] text-white/75 transition-colors hover:bg-white/[.05] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50;
+  }
+  .nav-row[aria-current='page'] { @apply bg-white/[.08] text-white; }
+  .nav-row svg { @apply shrink-0 text-white/45; width: 15px; height: 15px; }
+  .nav-row kbd, .shortcut kbd { @apply ml-auto font-sans text-2xs text-white/35; }
+  .menu {
+    @apply z-50 min-w-[150px] rounded-xl border border-white/[.1] bg-[#232323] p-1 shadow-2xl shadow-black/60;
+  }
+  .no-scrollbar { scrollbar-width: none; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  /* Studio backdrop: dark above, lighter where the floor comes towards you. */
+  .cad-stage {
+    background:
+      radial-gradient(ellipse 70% 42% at 58% 78%, hsl(222 34% 30% / .55), transparent 70%),
+      linear-gradient(180deg, #050914 0%, #0a1020 48%, #171e31 66%, #2a3247 100%);
+  }
+  .cad-range { @apply cursor-pointer appearance-none bg-transparent focus-visible:outline-none; height: 16px; }
+  .cad-range::-webkit-slider-runnable-track {
+    height: 3px; border-radius: 3px;
+    background: linear-gradient(90deg, #fff var(--fill), rgb(255 255 255 / .13) var(--fill));
+  }
+  .cad-range::-moz-range-track { height: 3px; border-radius: 3px; background: rgb(255 255 255 / .13); }
+  .cad-range::-moz-range-progress { height: 3px; border-radius: 3px; background: #fff; }
+  .cad-range::-webkit-slider-thumb {
+    appearance: none; width: 13px; height: 13px; margin-top: -5px; border-radius: 50%;
+    border: 2px solid #fff; background: #0b101c;
+  }
+  .cad-range::-moz-range-thumb { width: 9px; height: 9px; border-radius: 50%; border: 2px solid #fff; background: #0b101c; }
+  .cad-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px hsl(var(--ring) / .55); }
+  .cad-range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px hsl(var(--ring) / .55); }
   .focus-ring {
     @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background;
   }
@@ -72,23 +112,10 @@
 ::-webkit-scrollbar-thumb:hover { background-color: hsl(0 0% 100% / 0.16); }
 
 ::selection {
-  background: hsl(36 34% 62% / 0.28);
+  background: hsl(var(--link) / 0.3);
   color: hsl(0 0% 98%);
 }
 
-/* Faint grid behind the landing composer. */
-.bg-grid {
-  background-image:
-    linear-gradient(to right, hsl(0 0% 100% / 0.025) 1px, transparent 1px),
-    linear-gradient(to bottom, hsl(0 0% 100% / 0.025) 1px, transparent 1px);
-  background-size: 44px 44px;
-}
-
-/* Warm glow at the top of the landing page only. */
-.bg-hero-glow {
-  background-image: radial-gradient(
-    1100px 560px at 50% -8%,
-    hsl(36 30% 22% / 0.14),
-    transparent 62%
-  );
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }

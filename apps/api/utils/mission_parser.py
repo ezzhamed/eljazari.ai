@@ -21,6 +21,7 @@ class MissionWaypointSegment:
     east_m: float
     down_m: float = 0.0
     action: str = "fly"
+    hold_s: float = 0.0
 
 
 @dataclass(slots=True)
@@ -34,6 +35,12 @@ class MissionSpec:
     duration_min: float | None = None
     square_size_m: float | None = None
     hover_duration_s: float | None = None
+    # The whole mission is a hover above the takeoff point.
+    stationary: bool = False
+    # «at each corner»: the hover above applies to every waypoint.
+    hover_at_every_waypoint: bool = False
+    # The one place the request names as a distance and a compass direction.
+    destination_ne_m: tuple[float, float] | None = None
     payload_g: float | None = None
     max_total_mass_g: float | None = None
     camera_required: bool = False
@@ -218,7 +225,16 @@ def parse_mission_spec(prompt: str) -> MissionSpec:
     spec.unresolved.extend(f"unclassified mass '{item}'" for item in unknown)
 
     spec.hover_duration_s = _extract_hover_s(text)
+    spec.stationary = _is_stationary_hover(text, spec)
+    spec.hover_at_every_waypoint = bool(
+        re.search(
+            r"\b(?:each|every)\s+(?:corner|waypoint|point|stop|vertex)|كل\s+(?:زاويه|ركن|نقطه|محطه)",
+            text,
+        )
+    )
     spec.square_size_m = _extract_square_size_m(text)
+    if spec.square_size_m is None:
+        spec.destination_ne_m = _extract_destination(text)
     spec.camera_required = bool(
         re.search(r"camera|photography|photo|imaging|كاميرا|تصوير|صور", text)
     )
@@ -299,7 +315,8 @@ def _length_m(match: re.Match[str]) -> float:
 
 
 _NOT_ALTITUDE = (
-    r"(?!\s*(?:north|south|east|west|away|from|radius|square|x\b|by\b|شمال|جنوب|شرق|غرب|مربع))"
+    r"(?!\s*(?:to the |due |الي |باتجاه |نحو )?(?:ال)?"
+    r"(?:north|south|east|west|away|from|radius|square|x\b|by\b|شمال|جنوب|شرق|غرب|مربع))"
 )
 _ALTITUDE_PATTERNS = tuple(
     re.compile(pattern)
@@ -355,21 +372,117 @@ _SECONDS = r"(?P<s>seconds?(?![a-z])|secs?(?![a-z])|s(?![a-z])|ثانيه|ثوا
 _HOVER_UNITS = r"\s*(?:" + _SECONDS + r"|(?P<min>" + _MINUTES + r"))"
 
 
-def _extract_hover_s(text: str) -> float | None:
-    patterns = (
-        # «hover for 20 seconds», «hover at 10 m for 20 seconds»
-        r"hover(?:s|ing)?\b[^.;,]{0,40}?\bfor\s+" + _NUM + _HOVER_UNITS,
-        r"hover(?:s|ing)?\s+" + _NUM + _HOVER_UNITS,
-        # «تحوم على ارتفاع 10 أمتار لمدة 20 ثانية»
-        r"(?:تحوم|يحوم|الحوم|التحويم|تحويم)[^.،,؛]{0,50}?(?:لمده|مده)\s*" + _NUM + _HOVER_UNITS,
+# Counts written as words, read only directly before a unit of time.
+_COUNT_WORDS = {
+    "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "sixty": 60,
+    "ثلاث": 3, "ثلاثه": 3, "اربع": 4, "اربعه": 4, "خمس": 5, "خمسه": 5, "ست": 6, "سته": 6,
+    "سبع": 7, "سبعه": 7, "ثمان": 8, "ثماني": 8, "ثمانيه": 8, "تسع": 9, "تسعه": 9,
+    "عشر": 10, "عشره": 10, "خمس عشره": 15, "عشرين": 20, "عشرون": 20, "ثلاثين": 30,
+    "ثلاثون": 30, "اربعين": 40, "اربعون": 40, "ستين": 60, "ستون": 60,
+}  # fmt: skip
+_COUNT_WORD = re.compile(
+    r"(?<!\w)(ل?)(" + "|".join(sorted(_COUNT_WORDS, key=len, reverse=True)) + r")"
+    r"(?=[ -](?:seconds?|secs?|minutes?|mins?|ثانيه|ثوان|دقيقه|دقائق))"
+)
+# «لدقيقتين», «for a minute», «لمدة دقيقة», «half a minute»
+_TIME_PHRASES = (
+    (re.compile(r"\bhalf a minute\b|نصف دقيقه"), "30 seconds"),
+    (re.compile(r"(?<!\w)ل?ثانيت(?:ين|ان)(?!\w)"), "2 seconds"),
+    (re.compile(r"(?<!\w)ل?دقيقت(?:ين|ان)(?!\w)"), "2 minutes"),
+    (re.compile(r"\bfor (?:a|one) minute\b"), "for 1 minutes"),
+    (re.compile(r"(?<!\w)(?:لمده دقيقه|لدقيقه)(?!\w)"), "لمده 1 minutes"),
+)
+_HOLD_VERB = (
+    r"(?:\b(?:hover|loiter|wait|paus)(?:e|s|es|ing|ed)?\b"
+    r"|تحوم|يحوم|الحوم|تحويم|[تي]نتظر|انتظار|[تي]توقف)"
+)
+# «stay airborne for 20 minutes» is an endurance, so these count only with seconds.
+_STAY_VERB = r"(?:\b(?:hold|stay)(?:s|ing)?\b|[تي]بقي|البقاء)"
+# The rest of the clause, up to the next step of the mission.
+_CLAUSE = (
+    r"(?:(?!\bthen\b|\b(?:and|before) (?:fly|mov|return|com)|(?<!\w)ثم(?!\w)|(?<!\w)و[تي](?:طير|عود))"
+    r"(?:[^.;,،؛]|\.(?=\d))){0,60}?"
+)
+_FOR = r"(?:\bfor|لمده|مده|(?<!\w)ل)\s*(?:about |around |approximately |حوالي |نحو )?"
+_THERE = r"(?:\s+(?:there|in place|هناك|فوقها|فوقه|في مكانها|في مكانه))?\s+"
+_NOT_EVERY = r"(?<!every )(?<!each )(?<!كل )"
+_HOVER_TIMES = tuple(
+    re.compile(pattern)
+    for pattern in (
+        # «hover at 10 m for 20 seconds», «تحوم على ارتفاع 10 أمتار لمدة 20 ثانية»
+        _HOLD_VERB + _CLAUSE + _FOR + _NUM + _HOVER_UNITS,
+        # «hover there 2 minutes», «تحوم هناك 8 ثوانٍ»
+        _HOLD_VERB + _THERE + _NUM + _HOVER_UNITS,
+        # A number of seconds needs no «for»: it is never an endurance.
+        r"(?:" + _HOLD_VERB + "|" + _STAY_VERB + ")" + _CLAUSE + _NOT_EVERY + _NUM
+        + r"[ -]?" + _SECONDS,
+        # «a 20 second hover»
+        _NUM + r"[ -]?" + _SECONDS + r"[ -]hover",
     )
-    for pattern in patterns:
-        match = re.search(pattern, text)
+)  # fmt: skip
+
+
+def _extract_hover_s(text: str) -> float | None:
+    for phrase, digits in _TIME_PHRASES:
+        text = phrase.sub(digits, text)
+    text = _COUNT_WORD.sub(lambda m: f"{m.group(1)} {_COUNT_WORDS[m.group(2)]}".strip(), text)
+    for pattern in _HOVER_TIMES:
+        match = pattern.search(text)
         if match:
-            value = float(match.group(1)) * (60.0 if match.group("min") else 1.0)
+            value = float(match.group(1)) * (60.0 if match.groupdict().get("min") else 1.0)
             if math.isfinite(value) and value > 0:
                 return value
     return None
+
+
+_TRAVEL = re.compile(
+    r"\b(?:square|survey|north|south|east|west|waypoint|forward|backward|circle|orbit|route"
+    r"|patrol|move|moving|fly|travel)\b"
+    r"|مربع|مسار|شمال|جنوب|شرق|غرب|نقطه|دائره|تطير|يطير|تتحرك|يتحرك|تنتقل|ينتقل|دوريه"
+)
+# Jobs that imply a route when the request gives no hover time.
+_ROUTE_JOB = re.compile(
+    r"\b(?:map|mapping|scan|scanning|inspect|inspection|search|follow|track|deliver|delivery|race"
+    r"|racing|spray|spraying)\b|مسح|خرائط|فحص|بحث|توصيل|سباق|رش|مراقبه|تتبع"
+)
+_HOVER = re.compile(r"\bhover(?:s|ing)?\b|تحوم|يحوم|الحوم|تحويم")
+
+
+def _is_stationary_hover(text: str, spec: MissionSpec) -> bool:
+    """«Hover at 10 m, then land», with or without a time.
+
+    Without a time it used to be left to the model, which flew a 100 m square.
+    """
+    if _TRAVEL.search(text):
+        return False
+    if spec.hover_duration_s is not None:
+        return True
+    return bool(_HOVER.search(text) and spec.altitude_m is not None and not _ROUTE_JOB.search(text))
+
+
+_DIRECTIONS = (
+    ("north|شمال", 1.0, 0.0),
+    ("south|جنوب", -1.0, 0.0),
+    ("east|شرق", 0.0, 1.0),
+    ("west|غرب", 0.0, -1.0),
+)
+
+
+def _extract_destination(text: str) -> tuple[float, float] | None:
+    """(north, east) in metres of «30 m north», when the request names just one.
+
+    A route of several legs, or «north-east», is left to the planner.
+    """
+    found: set[tuple[float, float]] = set()
+    if re.search(r"(?:north|south)[- ]?(?:east|west)|(?:شمال|جنوب)\s*(?:ال)?(?:شرق|غرب)", text):
+        return None
+    for names, north, east in _DIRECTIONS:
+        pattern = _NUM + _LENGTH + r"\s*(?:to the |due |الي |باتجاه |نحو )?(?:ال)?(?:" + names + ")"
+        for match in re.finditer(pattern, text):
+            distance = _length_m(match)
+            found.add((north * distance, east * distance))
+    return found.pop() if len(found) == 1 else None
 
 
 def _extract_square_size_m(text: str) -> float | None:

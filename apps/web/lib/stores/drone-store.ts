@@ -84,6 +84,8 @@ export interface DroneProjectStore {
 
   // ── Loading ──────────────────────────────────────────────────
   isLoading: boolean
+  /** Why the run stopped before its end, when the server said. */
+  failure: string | null
   /**
    * True until a saved run is restored after a (re)load, or until the
    * ProjectHydrator finds there is none. Starts true so the first render does
@@ -169,6 +171,7 @@ function codeStatusFromBackend(raw?: string): CodeStatus | null {
 
 function phaseFromProjectStatus(status?: string): PipelinePhase | null {
   switch ((status ?? '').toLowerCase()) {
+    case 'failed': return 'error'
     case 'completed': return 'complete'
     case 'monitoring': return 'monitoring'
     case 'simulating':
@@ -214,6 +217,7 @@ const initialState = {
   pipelineLogTotal: 0,
 
   isLoading: false,
+  failure: null,
   isRestoring: true,
   error:     null,
 }
@@ -293,10 +297,9 @@ export const useDroneStore = create<DroneProjectStore>()(
   immer((set, get) => ({
     ...initialState,
 
-    setProjectId:        (id)     => set((s) => {
-      if (s.projectId !== id) { s.telemetryStream = []; s.flightHome = null }
-      s.projectId = id
-    }),
+    setProjectId: (id) => {
+      if (get().projectId !== id) set({ ...initialState, projectId: id })
+    },
     setPhase:            (phase)  => set((s) => { s.currentPhase = phase }),
     setDesign:           (design) => set((s) => { s.design = design }),
     setDesignStatus:     (st)     => set((s) => { s.designStatus = st }),
@@ -387,6 +390,7 @@ export const useDroneStore = create<DroneProjectStore>()(
     startProject: async (prompt: string) => {
       set((s) => {
         s.isLoading = true
+        s.failure = null
         s.error = null
         s.userPrompt = prompt
         s.currentPhase = 'idle'
@@ -411,7 +415,7 @@ export const useDroneStore = create<DroneProjectStore>()(
       })
       try {
         const project = await api.createProject(
-          `Drone ${new Date().toLocaleTimeString()}`,
+          Array.from(prompt.replace(/\s+/g, ' ')).slice(0, 80).join(''),
           prompt
         ) as { id: string; name: string }
         rememberProjectId(project.id)
@@ -441,6 +445,7 @@ export const useDroneStore = create<DroneProjectStore>()(
       if (!projectId) return
       try {
         await api.approveDesign(projectId)
+        if (get().projectId !== projectId) return
         set((s) => {
           s.designStatus = 'approved'
           s.hitlPending = false
@@ -449,7 +454,7 @@ export const useDroneStore = create<DroneProjectStore>()(
         })
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : 'Approval failed'
-        set((s) => { s.error = msg })
+        if (get().projectId === projectId) set((s) => { s.error = msg })
       }
     },
 
@@ -458,6 +463,7 @@ export const useDroneStore = create<DroneProjectStore>()(
       if (!projectId) return
       try {
         await api.approveCode(projectId)
+        if (get().projectId !== projectId) return
         set((s) => {
           s.codeStatus = 'approved'
           s.hitlPending = false
@@ -467,7 +473,7 @@ export const useDroneStore = create<DroneProjectStore>()(
         })
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : 'Approval failed'
-        set((s) => { s.error = msg })
+        if (get().projectId === projectId) set((s) => { s.error = msg })
       }
     },
 
@@ -485,6 +491,7 @@ export const useDroneStore = create<DroneProjectStore>()(
         } else {
           await api.modifyCode(projectId, feedback)
         }
+        if (get().projectId !== projectId) return
 
         set((s) => {
           s.hitlPending = false
@@ -499,7 +506,7 @@ export const useDroneStore = create<DroneProjectStore>()(
         })
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : 'Request failed'
-        set((s) => { s.error = msg })
+        if (get().projectId === projectId) set((s) => { s.error = msg })
       }
     },
 
@@ -521,6 +528,7 @@ export const useDroneStore = create<DroneProjectStore>()(
 
         try {
           const project = await api.getProject(projectId)
+          if (get().projectId !== projectId) return
           projectStatus = (project.status ?? '').toLowerCase()
           set((s) => {
             s.projectName = project.name || s.projectName
@@ -528,6 +536,13 @@ export const useDroneStore = create<DroneProjectStore>()(
             const restoredPhase = phaseFromProjectStatus(project.status)
             if (s.currentPhase === 'idle' && restoredPhase) {
               s.currentPhase = restoredPhase
+            }
+            // The run ended while this page could not hear it.
+            const ended = restoredPhase === 'error' || restoredPhase === 'complete'
+            if (ended && s.currentPhase !== 'error' && s.currentPhase !== 'complete') {
+              s.currentPhase = restoredPhase
+              s.hitlPending = false
+              s.hitlRequest = null
             }
           })
         } catch (err: unknown) {
@@ -543,13 +558,14 @@ export const useDroneStore = create<DroneProjectStore>()(
               : err instanceof Error
                 ? `Could not load this project: ${err.message}`
                 : 'Could not load this project.'
-          set((s) => { s.error = message })
+          if (get().projectId === projectId) set((s) => { s.error = message })
           return
         }
 
         // ── Design ───────────────────────────────────────────────────────
         try {
           const design = await api.getDesign(projectId)
+          if (get().projectId !== projectId) return
           if (design?.design_tree) {
             set((s) => {
               // Only overwrite when the live store hasn't already received
@@ -597,6 +613,7 @@ export const useDroneStore = create<DroneProjectStore>()(
         // ── Code + safety ────────────────────────────────────────────────
         try {
           const code = await api.getCode(projectId)
+          if (get().projectId !== projectId) return
           if (code?.code) {
             set((s) => {
               if (s.currentPhase === 'idle') {
@@ -630,6 +647,7 @@ export const useDroneStore = create<DroneProjectStore>()(
         // ── Simulation results (best iteration only — keep the store small)
         try {
           const sims = await api.getSimulationResults(projectId)
+          if (get().projectId !== projectId) return
           // One row per iteration. Older runs were persisted twice (once from
           // the graph node, once from the event stream); keep the row that
           // carries the evaluator's score so the chart shows the real number.
@@ -687,6 +705,7 @@ export const useDroneStore = create<DroneProjectStore>()(
         try {
           if (get().telemetryStream.length === 0) {
             const first = await api.getFlightLogs(projectId, TELEMETRY_PAGE)
+            if (get().projectId !== projectId) return
             const total = first?.total ?? 0
             let records = first?.logs ?? []
 
@@ -694,6 +713,7 @@ export const useDroneStore = create<DroneProjectStore>()(
             // drawing the first 100 would silently truncate the path.
             for (let offset = records.length; offset < total; offset += TELEMETRY_PAGE) {
               const next = await api.getFlightLogs(projectId, TELEMETRY_PAGE, offset)
+              if (get().projectId !== projectId) return
               if (!next?.logs?.length) break
               records = records.concat(next.logs)
             }
@@ -728,7 +748,9 @@ export const useDroneStore = create<DroneProjectStore>()(
         // ── Performance report ──────────────────────────────────────────
         try {
           const report = await api.getPerformanceReport(projectId)
+          if (get().projectId !== projectId) return
           // A blocked or rejected run has no score but still has a verdict to show.
+          if (report?.failure) set((s) => { if (s.currentPhase === 'error') s.failure = report.failure ?? null })
           if (report && (report.overall_score != null || report.validation)) {
             set((s) => {
               if (s.currentPhase === 'idle' || s.currentPhase === 'monitoring') {
@@ -749,7 +771,7 @@ export const useDroneStore = create<DroneProjectStore>()(
           }
         } catch { /* not generated yet — fine */ }
       } finally {
-        set((s) => { s.isRestoring = false })
+        if (get().projectId === projectId) set((s) => { s.isRestoring = false })
       }
     },
 

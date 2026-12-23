@@ -191,6 +191,7 @@ def summarize_validation(findings: Any) -> dict[str, Any] | None:
             "validation_scope": aircraft.get("validation_scope")
             or acceptance.get("model_validation_scope"),
             "simulated_total_mass_kg": aircraft.get("simulated_total_mass_kg"),
+            "hover_endurance_min": aircraft.get("hover_endurance_min"),
             "identity_attested": bool(
                 aircraft.get("identity_attested") or acceptance.get("generated_identity_attested")
             ),

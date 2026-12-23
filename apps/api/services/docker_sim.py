@@ -30,6 +30,14 @@ CONTAINER_WORLDS = f"{CONTAINER_PX4_DIR}/Tools/simulation/gz/worlds"
 CONTAINER_RUNNER = "/opt/eljazari/utils/wsl_mission_runner.py"
 CONTAINER_PYTHON = "python3"
 BUNDLE_MOUNT = "/bundle"
+# What Dockerfile.sim copies next to the runner. An image keeps the copies it was
+# built with, so start() replaces them with this version's.
+RUNNER_FILES = (
+    "wsl_mission_runner.py",
+    "mission_sandbox.py",
+    "mission_sandbox_entry.py",
+    "mavsdk_runtime_adapter.py",
+)
 ROLE_LABEL = "ai.eljazari.role=px4-sitl"
 _REPO_ROOT = PROJECT_ROOT
 
@@ -123,6 +131,7 @@ async def start(sim_id: str, world: str, bundle_dir: str | None) -> str:
     while loop.time() < deadline:
         code, out = await _docker("logs", name, timeout_s=20)
         if "gazebo ready" in out:
+            await _install_runner(sim_id, name)
             return name
         state = (await _docker("inspect", "-f", "{{.State.Running}}", name))[1]
         if state != "true":
@@ -131,6 +140,21 @@ async def start(sim_id: str, world: str, bundle_dir: str | None) -> str:
     _, logs = await _docker("logs", "--tail", "30", name, timeout_s=20)
     await stop(sim_id)
     raise RuntimeError(f"Simulation container did not bring Gazebo up: {logs[-600:]}")
+
+
+async def _install_runner(sim_id: str, container: str) -> None:
+    """Copy this version's mission runner into the container.
+
+    An image built before the runner recorded PX4's armed and landed state flew
+    fine but reported neither, and the acceptance gate judged that record.
+    """
+    source = Path(__file__).resolve().parent.parent / "utils"
+    target = f"{container}:{CONTAINER_RUNNER.rsplit('/', 1)[0]}/"
+    for file in RUNNER_FILES:
+        code, out = await _docker("cp", str(source / file), target)
+        if code != 0:
+            await stop(sim_id)
+            raise RuntimeError(f"Could not install the mission runner: {out[-400:]}")
 
 
 async def is_running(sim_id: str) -> bool:

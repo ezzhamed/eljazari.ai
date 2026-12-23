@@ -97,6 +97,31 @@ async def check_redis(settings) -> list[Result]:
     return results
 
 
+def check_llm(settings) -> list[Result]:
+    """The configured provider. Ollama is needed only when it is that provider."""
+    from services.llm_config import current_llm_config
+    from services.llm_service import LLMError, LLMService
+
+    config = current_llm_config()
+    if config.spec.is_local:
+        return check_ollama(settings)
+    label = f"llm {config.provider}"
+    if config.spec.needs_key and not config.api_key:
+        return [_fail(label, f"{config.spec.key_setting.upper()} is not set")]
+    try:
+        available = set(asyncio.run(LLMService().list_models(config)))
+    except LLMError as exc:
+        return [_fail(label, str(exc))]
+    results = [_ok(label, f"{len(available)} models at {config.base_url}")]
+    for model in sorted({config.model_for(role) for role in ("design", "code", "eval")}):
+        # A dated or aliased name can work without being listed.
+        found = model in available
+        results.append(
+            (_ok if found else _warn)(f"model {model}", "listed" if found else "unlisted")
+        )
+    return results
+
+
 def check_ollama(settings) -> list[Result]:
     import httpx
 
@@ -232,7 +257,7 @@ def main() -> int:
     if settings is not None:
         results.append(asyncio.run(check_database(settings)))
         results.extend(asyncio.run(check_redis(settings)))
-        results.extend(check_ollama(settings))
+        results.extend(check_llm(settings))
         results.extend(check_data(settings))
     results.extend(check_simulator())
     if args.json:

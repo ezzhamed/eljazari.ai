@@ -31,11 +31,17 @@ def _client_manager():
     return socketio.AsyncRedisManager(url)
 
 
+def _cors_allowed_origins() -> str | list[str]:
+    from config.settings import settings
+
+    return settings.cors_origins if settings.is_production else "*"
+
+
 if _SOCKETIO_AVAILABLE:
     sio: socketio.AsyncServer = socketio.AsyncServer(
         client_manager=_client_manager(),
         async_mode="asgi",
-        cors_allowed_origins="*",  # locked down to settings.cors_origins in production
+        cors_allowed_origins=_cors_allowed_origins(),
         logger=False,
         engineio_logger=False,
         ping_timeout=60,

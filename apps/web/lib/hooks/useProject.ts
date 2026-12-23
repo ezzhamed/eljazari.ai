@@ -26,7 +26,7 @@ import {
   type PerformanceReportResponse,
   type FlightLogsResponse,
   getToken,
-  setSession,
+  issueAnonymousToken,
   triggerDownload,
 } from '@/lib/api'
 
@@ -52,6 +52,7 @@ export const keys = {
   simulationResults:   (id: string)    => ['simResults', id]        as const,
   performanceReport:   (id: string)    => ['perfReport', id]        as const,
   flightLogs:          (id: string)    => ['flightLogs', id]        as const,
+  llm:                 ()              => ['llmSettings']           as const,
 }
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
@@ -65,9 +66,7 @@ export function useEnsureToken(): void {
     queryKey: ['auth_token'],
     queryFn: async () => {
       if (getToken()) return { cached: true }
-      const res = await api.issueToken()
-      setSession(res)
-      return res
+      return { cached: Boolean(await issueAnonymousToken()) }
     },
     staleTime: Infinity,
   })
@@ -258,5 +257,20 @@ export function useDownloadReport(projectId: string) {
       const blob = await api.downloadReport(projectId)
       triggerDownload(blob, `report_${projectId.slice(0, 8)}.pdf`)
     },
+  })
+}
+
+// ── Language models ───────────────────────────────────────────────────────────
+
+/** Which provider and models the next run uses. */
+export function useLLMSettings() {
+  return useQuery({ queryKey: keys.llm(), queryFn: () => api.getLLMSettings(), retry: 1 })
+}
+
+export function useSaveLLMSettings() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.saveLLMSettings,
+    onSuccess: (settings) => qc.setQueryData(keys.llm(), settings),
   })
 }

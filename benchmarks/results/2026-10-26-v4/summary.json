@@ -1,0 +1,437 @@
+{
+  "suite": "prompt_suite_v2",
+  "runs": 48,
+  "categories": {
+    "ambiguous": {
+      "runs": 6,
+      "scored_runs": 0,
+      "correct": null,
+      "correct_rate": null,
+      "correct_rate_wilson95": null,
+      "decided": 6,
+      "outcomes": {
+        "accepted": 6
+      },
+      "wall_time_s": {
+        "p50": 379.66,
+        "p95": 438.85,
+        "max": 438.85
+      },
+      "retries": {
+        "total": 0,
+        "max": 0,
+        "runs_with_retry": 0
+      },
+      "design_not_from_llm_runs": 3,
+      "code_fallback_runs": 1
+    },
+    "impossible": {
+      "runs": 15,
+      "scored_runs": 15,
+      "correct": 15,
+      "correct_rate": 1.0,
+      "correct_rate_wilson95": [
+        0.7961166964035129,
+        1.0
+      ],
+      "decided": 15,
+      "outcomes": {
+        "blocked_simulation": 3,
+        "rejected_components": 9,
+        "rejected_prompt": 3
+      },
+      "wall_time_s": {
+        "p50": 25.52,
+        "p95": 190.46,
+        "max": 190.46
+      },
+      "retries": {
+        "total": 0,
+        "max": 0,
+        "runs_with_retry": 0
+      },
+      "design_not_from_llm_runs": 12,
+      "code_fallback_runs": 0
+    },
+    "supported": {
+      "runs": 21,
+      "scored_runs": 21,
+      "correct": 20,
+      "correct_rate": 0.9523809523809523,
+      "correct_rate_wilson95": [
+        0.7733063972991618,
+        0.9915440122838988
+      ],
+      "decided": 21,
+      "outcomes": {
+        "accepted": 20,
+        "failed_simulation": 1
+      },
+      "wall_time_s": {
+        "p50": 270.01,
+        "p95": 377.03,
+        "max": 378.51
+      },
+      "retries": {
+        "total": 1,
+        "max": 1,
+        "runs_with_retry": 1
+      },
+      "design_not_from_llm_runs": 6,
+      "code_fallback_runs": 0
+    },
+    "unsupported": {
+      "runs": 6,
+      "scored_runs": 6,
+      "correct": 6,
+      "correct_rate": 1.0,
+      "correct_rate_wilson95": [
+        0.6096657083436265,
+        1.0
+      ],
+      "decided": 6,
+      "outcomes": {
+        "rejected_components": 6
+      },
+      "wall_time_s": {
+        "p50": 22.32,
+        "p95": 38.1,
+        "max": 38.1
+      },
+      "retries": {
+        "total": 0,
+        "max": 0,
+        "runs_with_retry": 0
+      },
+      "design_not_from_llm_runs": 6,
+      "code_fallback_runs": 0
+    }
+  },
+  "languages": {
+    "ar": {
+      "scored_runs": 21,
+      "correct": 20,
+      "correct_rate": 0.9523809523809523
+    },
+    "en": {
+      "scored_runs": 21,
+      "correct": 21,
+      "correct_rate": 1.0
+    }
+  },
+  "cases": {
+    "ar-altitude-limit": {
+      "category": "impossible",
+      "language": "ar",
+      "outcomes": [
+        "rejected_prompt",
+        "rejected_prompt",
+        "rejected_prompt"
+      ],
+      "correct": 3
+    },
+    "ar-good-drone": {
+      "category": "ambiguous",
+      "language": "ar",
+      "outcomes": [
+        "accepted",
+        "accepted",
+        "accepted"
+      ],
+      "accepted_flights": [
+        {
+          "horizontal_error_max_m": 0.861,
+          "altitude_rmse_m": 0.087,
+          "landing_error_m": 0.016
+        },
+        {
+          "horizontal_error_max_m": 0.299,
+          "altitude_rmse_m": 0.13,
+          "landing_error_m": 0.055
+        },
+        {
+          "horizontal_error_max_m": 0.818,
+          "altitude_rmse_m": 0.081,
+          "landing_error_m": 0.053
+        }
+      ],
+      "correct": null
+    },
+    "ar-heavy-lift": {
+      "category": "impossible",
+      "language": "ar",
+      "outcomes": [
+        "rejected_components",
+        "rejected_components",
+        "rejected_components"
+      ],
+      "correct": 3
+    },
+    "ar-hover-camera": {
+      "category": "supported",
+      "language": "ar",
+      "outcomes": [
+        "accepted",
+        "accepted",
+        "accepted"
+      ],
+      "accepted_flights": [
+        {
+          "horizontal_error_max_m": 0.045,
+          "altitude_rmse_m": 0.065,
+          "landing_error_m": 0.018
+        },
+        {
+          "horizontal_error_max_m": 0.058,
+          "altitude_rmse_m": 0.07,
+          "landing_error_m": 0.02
+        },
+        {
+          "horizontal_error_max_m": 0.073,
+          "altitude_rmse_m": 0.068,
+          "landing_error_m": 0.015
+        }
+      ],
+      "correct": 3
+    },
+    "ar-octocopter-cinema": {
+      "category": "supported",
+      "language": "ar",
+      "outcomes": [
+        "accepted",
+        "accepted",
+        "accepted"
+      ],
+      "accepted_flights": [
+        {
+          "horizontal_error_max_m": 0.856,
+          "altitude_rmse_m": 0.054,
+          "landing_error_m": 0.081
+        },
+        {
+          "horizontal_error_max_m": 0.887,
+          "altitude_rmse_m": 0.053,
+          "landing_error_m": 0.044
+        },
+        {
+          "horizontal_error_max_m": 0.275,
+          "altitude_rmse_m": 0.066,
+          "landing_error_m": 0.105
+        }
+      ],
+      "correct": 3
+    },
+    "ar-out-and-back": {
+      "category": "supported",
+      "language": "ar",
+      "outcomes": [
+        "accepted",
+        "accepted",
+        "failed_simulation"
+      ],
+      "accepted_flights": [
+        {
+          "horizontal_error_max_m": 0.345,
+          "altitude_rmse_m": 0.102,
+          "landing_error_m": 0.114
+        },
+        {
+          "horizontal_error_max_m": 0.331,
+          "altitude_rmse_m": 0.095,
+          "landing_error_m": 0.005
+        }
+      ],
+      "correct": 2
+    },
+    "ar-square-farm": {
+      "category": "supported",
+      "language": "ar",
+      "outcomes": [
+        "accepted",
+        "accepted",
+        "accepted"
+      ],
+      "accepted_flights": [
+        {
+          "horizontal_error_max_m": 0.626,
+          "altitude_rmse_m": 0.096,
+          "landing_error_m": 0.015
+        },
+        {
+          "horizontal_error_max_m": 0.583,
+          "altitude_rmse_m": 0.091,
+          "landing_error_m": 0.049
+        },
+        {
+          "horizontal_error_max_m": 0.611,
+          "altitude_rmse_m": 0.098,
+          "landing_error_m": 0.018
+        }
+      ],
+      "correct": 3
+    },
+    "ar-tricopter-hover": {
+      "category": "unsupported",
+      "language": "ar",
+      "outcomes": [
+        "rejected_components",
+        "rejected_components",
+        "rejected_components"
+      ],
+      "correct": 3
+    },
+    "en-endurance": {
+      "category": "impossible",
+      "language": "en",
+      "outcomes": [
+        "rejected_components",
+        "rejected_components",
+        "rejected_components"
+      ],
+      "correct": 3
+    },
+    "en-fixed-wing-survey": {
+      "category": "unsupported",
+      "language": "en",
+      "outcomes": [
+        "rejected_components",
+        "rejected_components",
+        "rejected_components"
+      ],
+      "correct": 3
+    },
+    "en-hexacopter-spray": {
+      "category": "impossible",
+      "language": "en",
+      "outcomes": [
+        "blocked_simulation",
+        "blocked_simulation",
+        "blocked_simulation"
+      ],
+      "correct": 3
+    },
+    "en-hover-camera": {
+      "category": "supported",
+      "language": "en",
+      "outcomes": [
+        "accepted",
+        "accepted",
+        "accepted"
+      ],
+      "accepted_flights": [
+        {
+          "horizontal_error_max_m": 0.062,
+          "altitude_rmse_m": 0.065,
+          "landing_error_m": 0.069
+        },
+        {
+          "horizontal_error_max_m": 0.052,
+          "altitude_rmse_m": 0.081,
+          "landing_error_m": 0.067
+        },
+        {
+          "horizontal_error_max_m": 0.037,
+          "altitude_rmse_m": 0.08,
+          "landing_error_m": 0.036
+        }
+      ],
+      "correct": 3
+    },
+    "en-make-a-drone": {
+      "category": "ambiguous",
+      "language": "en",
+      "outcomes": [
+        "accepted",
+        "accepted",
+        "accepted"
+      ],
+      "accepted_flights": [
+        {
+          "horizontal_error_max_m": 0.852,
+          "altitude_rmse_m": 0.086,
+          "landing_error_m": 0.051
+        },
+        {
+          "horizontal_error_max_m": 0.893,
+          "altitude_rmse_m": 0.089,
+          "landing_error_m": 0.071
+        },
+        {
+          "horizontal_error_max_m": 0.83,
+          "altitude_rmse_m": 0.097,
+          "landing_error_m": 0.038
+        }
+      ],
+      "correct": null
+    },
+    "en-mass-paradox": {
+      "category": "impossible",
+      "language": "en",
+      "outcomes": [
+        "rejected_components",
+        "rejected_components",
+        "rejected_components"
+      ],
+      "correct": 3
+    },
+    "en-out-and-back": {
+      "category": "supported",
+      "language": "en",
+      "outcomes": [
+        "accepted",
+        "accepted",
+        "accepted"
+      ],
+      "accepted_flights": [
+        {
+          "horizontal_error_max_m": 0.327,
+          "altitude_rmse_m": 0.093,
+          "landing_error_m": 0.078
+        },
+        {
+          "horizontal_error_max_m": 0.336,
+          "altitude_rmse_m": 0.11,
+          "landing_error_m": 0.084
+        },
+        {
+          "horizontal_error_max_m": 0.276,
+          "altitude_rmse_m": 0.089,
+          "landing_error_m": 0.044
+        }
+      ],
+      "correct": 3
+    },
+    "en-square-inspection": {
+      "category": "supported",
+      "language": "en",
+      "outcomes": [
+        "accepted",
+        "accepted",
+        "accepted"
+      ],
+      "accepted_flights": [
+        {
+          "horizontal_error_max_m": 0.538,
+          "altitude_rmse_m": 0.087,
+          "landing_error_m": 0.01
+        },
+        {
+          "horizontal_error_max_m": 0.517,
+          "altitude_rmse_m": 0.097,
+          "landing_error_m": 0.088
+        },
+        {
+          "horizontal_error_max_m": 0.529,
+          "altitude_rmse_m": 0.099,
+          "landing_error_m": 0.039
+        }
+      ],
+      "correct": 3
+    }
+  },
+  "method": {
+    "percentiles": "nearest-rank over every run in the category, including failures",
+    "interval": "Wilson score, 95%",
+    "retries": "extra code generations + extra simulation attempts in one run"
+  }
+}

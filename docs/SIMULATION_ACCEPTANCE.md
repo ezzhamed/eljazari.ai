@@ -20,12 +20,23 @@ A run that passes all of the above must also have flown the mission its approved
 | Sampling | Median interval ≤ 0.2 s, no gap over 1 s |
 | Mission | PX4 reported `MISSION` mode |
 | Horizontal tracking | Every `MISSION` sample within 1 m of the commanded path, which runs from home at takeoff altitude through each waypoint |
+| Waypoints | Every commanded waypoint reached within 1 m, in order. PX4 leaves `MISSION` on reaching the last one, so samples up to 0.3 s after the mode change count for this check |
 | Altitude | Within 0.5 m of the commanded altitude no later than 10 s into the mission, then an RMSE ≤ 0.5 m |
 | Hold | Each waypoint with a loiter time held that long, 1 s margin, within 1 m horizontally |
 | Landing | Last sample ≤ 0.5 m high, within 1 m of home after return-to-launch (else of the last waypoint) |
 | Disarm | A landed vehicle's last sample is disarmed |
 | Battery | Never below 30% (the reserve of flight rule RR001) |
 | Boundary | Never farther from home than the code's geofence radius |
+
+The flight must also be the one the request asked for (`pipelines/request_requirements.py`, recorded as `requirements`). Each check applies only when the request states the value:
+
+| Requested | Limit |
+| --- | --- |
+| Topology, payload, total mass | The flown aircraft has that topology, at least that payload and at most that total mass |
+| Altitude | Highest sample within 1 m or 10% |
+| Destination («40 m east») | The vehicle came within 2 m or 5% of it. Only a single distance with one compass direction is read; a route of several legs is not checked against the request |
+| Hover time | One airborne stay of that length, 1 s margin, within 1 m horizontally and 0.5 m vertically; at the destination, if one is named. Hovers at several points are checked only through the code's loiter times |
+| Hover in place («hover at 10 m, then land») | Never more than 3 m from the takeoff point |
 
 The limits are the engineering review's initial SITL targets (section 6.3), not airworthiness criteria.
 

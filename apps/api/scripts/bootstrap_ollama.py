@@ -101,12 +101,17 @@ def main() -> int:
     parser.add_argument("models", nargs="*", help="Override model list")
     args = parser.parse_args()
 
-    models = args.models or [
-        settings.ollama_design_model,
-        settings.ollama_default_model,
-        settings.ollama_code_model,
-        settings.ollama_eval_model,
-    ]
+    if not args.models and settings.llm_provider != "ollama":
+        # Only the retrieval embedder still runs here; the chat models do not.
+        print(f"[ollama] LLM_PROVIDER={settings.llm_provider}: only the embedder is needed")
+        models = [settings.ollama_embed_model]
+    else:
+        models = args.models or [
+            settings.ollama_design_model,
+            settings.ollama_default_model,
+            settings.ollama_code_model,
+            settings.ollama_eval_model,
+        ]
     try:
         wait_for_ollama(args.base_url, args.wait_seconds)
         return ensure_models(args.base_url, models, args.pull_missing)

@@ -66,13 +66,17 @@ def _force_runtime_setting() -> str:
     return forced if forced in _SUPPORTED_RUNTIMES else ""
 
 
+class SimulatorUnavailableError(RuntimeError):
+    """A real simulator is required and this host has none: no code change can help."""
+
+
 def _mock_runtime_or_raise(
     host_platform: str, diagnostics: list[str] | tuple[str, ...]
 ) -> SITLRuntime:
     diagnostic_items = tuple(item for item in diagnostics if item)
     if require_real_sitl():
         detail = "; ".join(diagnostic_items) or "No diagnostic detail was provided."
-        raise RuntimeError(
+        raise SimulatorUnavailableError(
             "Real PX4/Gazebo SITL was required by DRONEPROMPT_REQUIRE_REAL_SITL=true "
             f"but is unavailable. {detail}"
         )

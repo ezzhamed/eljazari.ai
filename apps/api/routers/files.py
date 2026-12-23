@@ -1,7 +1,6 @@
 """eljazari.ai - Files Router (URDF / code / PDF download)."""
 
 import logging
-from io import BytesIO
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -17,6 +16,7 @@ from repositories.generated_code import GeneratedCodeRepository
 from repositories.monitor_report import MonitorReportRepository
 from repositories.project import ProjectRepository
 from services.project_access import parse_project_uuid, require_project_access
+from utils.text_pdf import text_pdf
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -159,41 +159,12 @@ async def _generate_pdf_report(project_id: str, db: AsyncSession) -> bytes:
     report = await report_repo.get_latest_for_project(project.id)
     if report:
         findings = report.findings or {}
-        lines.append(f"Overall Score: {findings.get('overall_score', 'N/A')}")
+        score = findings.get("overall_score")
+        lines.append(f"Overall Score: {'not scored' if score is None else score}")
+        reason = findings.get("flight_validation_reason") or findings.get("failure_reason")
+        if reason:
+            lines.append(f"Result: {findings.get('flight_validation_status', 'failed')}. {reason}")
         for rec in _normalize_recommendations(report.recommendations):
             lines.append(f"  - {rec}")
 
-    try:
-        from reportlab.pdfgen import canvas as rl_canvas
-
-        buf = BytesIO()
-        canvas = rl_canvas.Canvas(buf)
-        y = 800
-        canvas.setFont("Helvetica-Bold", 14)
-        canvas.drawString(50, y, lines[0])
-        canvas.setFont("Helvetica", 10)
-        for line in lines[2:]:
-            y -= 18
-            if y < 50:
-                canvas.showPage()
-                y = 800
-            canvas.drawString(50, y, line)
-        canvas.save()
-        return buf.getvalue()
-    except ImportError:
-        pass
-
-    content = "\n".join(lines)
-    pdf = (
-        "%PDF-1.4\n"
-        "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
-        "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
-        f"3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Contents 4 0 R/Parent 2 0 R>>endobj\n"
-        f"4 0 obj<</Length {len(content)}>>\nstream\n"
-        f"BT /F1 12 Tf 50 750 Td ({content[:500]}) Tj ET\n"
-        "endstream\nendobj\n"
-        "xref\n0 5\n"
-        "trailer<</Root 1 0 R/Size 5>>\n"
-        "%%EOF\n"
-    )
-    return pdf.encode("utf-8")
+    return text_pdf(lines[0], lines[1:])

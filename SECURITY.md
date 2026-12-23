@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-eljazari.ai is alpha software. Security fixes go to the `main` branch and the
+eljazari.ai is research software. Security fixes go to the `main` branch and the
 latest release only.
 
 | Version                    | Supported |
@@ -88,6 +88,10 @@ eljazari.ai implements the following security practices:
   secrets, a read-only filesystem view and no capabilities; the Docker runtime refuses to
   execute it (see `docs/MISSION_SANDBOX.md`)
 - **Docker Security**: `no-new-privileges`, `cap_drop: ALL`, read-only filesystems
+- **Model-provider keys** saved in the app are encrypted at rest (Fernet, key derived from
+  `API_SECRET_KEY`), readable by no endpoint (only the last four characters are returned),
+  left out of validation errors and logs, and scoped to their owner. A saved key for a custom
+  server is never sent to a different address; in production only the operator sets that address
 - **No secrets in source code** — all credentials via environment variables
 
 ## Responsible Disclosure

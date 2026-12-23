@@ -9,6 +9,7 @@ shows with the mission itself:
 Sampling       median interval ≤ 0.2 s and no gap over 1 s
 Mission        PX4 reported MISSION mode
 Horizontal     every MISSION sample within 1 m of the commanded path
+Waypoints      every waypoint passed within 1 m, in the commanded order
 Altitude       within 0.5 m of the commanded altitude no later than 10 s into
                the mission, then an RMSE ≤ 0.5 m for the rest of it
 Hold           each waypoint with a loiter time held that long (1 s margin)
@@ -30,6 +31,8 @@ The limits are the review's initial targets for SITL, not airworthiness
 criteria. Real flights set how much margin they leave: 55 SITL flights in
 September 2026 sampled every 0.1 s with no gap over 0.14 s; the published squares
 (20 m and 25 m) were tracked within 0.52–0.60 m and the hovers within 0.08 m.
+The published benchmark flights (runs 3 and 4) passed each waypoint within
+0.28 m on the squares and 0.67 m where the path doubles back.
 """
 
 from __future__ import annotations
@@ -46,6 +49,12 @@ from utils.coordinates import LLA, lla_to_ned
 MAX_MEDIAN_INTERVAL_S = 0.2
 MAX_GAP_S = 1.0
 MAX_HORIZONTAL_ERROR_M = 1.0
+# A path can be followed closely and still be cut short: samples that stay near
+# the first leg say nothing about the legs after it.
+WAYPOINT_REACH_M = 1.0
+# Reaching the last waypoint is what ends MISSION mode, so the sample that shows it
+# often carries the next mode already. Three samples at 10 Hz cover that.
+MISSION_END_LAG_S = 0.3
 ALTITUDE_BAND_M = 0.5
 MAX_ALTITUDE_CAPTURE_S = 10.0
 MAX_ALTITUDE_RMSE_M = 0.5
@@ -62,6 +71,7 @@ LIMITS = {
     "max_median_interval_s": MAX_MEDIAN_INTERVAL_S,
     "max_gap_s": MAX_GAP_S,
     "max_horizontal_error_m": MAX_HORIZONTAL_ERROR_M,
+    "waypoint_reach_m": WAYPOINT_REACH_M,
     "altitude_band_m": ALTITUDE_BAND_M,
     "max_altitude_capture_s": MAX_ALTITUDE_CAPTURE_S,
     "max_altitude_rmse_m": MAX_ALTITUDE_RMSE_M,
@@ -245,6 +255,49 @@ def _nearest_on_path(
     return best
 
 
+def _distance_to_leg(
+    target: tuple[float, float], start: tuple[float, float], end: tuple[float, float]
+) -> float:
+    dn, de = end[0] - start[0], end[1] - start[1]
+    length2 = dn * dn + de * de
+    t = 0.0
+    if length2 >= 1e-12:
+        t = ((target[0] - start[0]) * dn + (target[1] - start[1]) * de) / length2
+        t = min(1.0, max(0.0, t))
+    return math.hypot(target[0] - (start[0] + t * dn), target[1] - (start[1] + t * de))
+
+
+def _waypoint_passes(
+    track: Sequence[tuple[float, float]], waypoints: Sequence[CommandedWaypoint]
+) -> tuple[list[float], int | None]:
+    """How closely each waypoint was passed, in order, and the first one missed.
+
+    The search for a waypoint starts where the previous one was reached, so
+    flying the corners in another order does not count. Distances are to the
+    straight line between consecutive samples: at 15 m/s the samples themselves
+    are 1.5 m apart.
+    """
+    legs = list(zip(track, track[1:])) or [(track[0], track[0])]
+    passes: list[float] = []
+    at = 0
+    for number, waypoint in enumerate(waypoints, start=1):
+        target = (waypoint.north_m, waypoint.east_m)
+        reached = None
+        closest = math.inf
+        for k in range(at, len(legs)):
+            distance = _distance_to_leg(target, *legs[k])
+            if reached is not None and distance > WAYPOINT_REACH_M:
+                break  # left it again; a later lap is another waypoint's pass
+            closest = min(closest, distance)
+            if reached is None and distance <= WAYPOINT_REACH_M:
+                reached = k
+        passes.append(closest)
+        if reached is None:
+            return passes, number
+        at = reached
+    return passes, None
+
+
 def assess_flight_conformance(
     points: Sequence[Mapping[str, Any]], code: str | None
 ) -> dict[str, Any]:
@@ -327,6 +380,24 @@ def assess_flight_conformance(
             reasons.append(
                 f"Horizontal tracking: {horizontal[worst_h]:.2f} m from the commanded path at "
                 f"{times[flown[worst_h]]:.1f} s; the limit is {MAX_HORIZONTAL_ERROR_M:g} m"
+            )
+
+        ending = [
+            i
+            for i in range(flown[-1] + 1, len(points))
+            if times[i] - times[flown[-1]] <= MISSION_END_LAG_S
+        ]
+        passes, missed = _waypoint_passes(
+            [(points[i]["north_m"], points[i]["east_m"]) for i in [*flown, *ending]],
+            mission.waypoints,
+        )
+        metrics["waypoints_commanded"] = len(mission.waypoints)
+        metrics["waypoints_reached"] = len(passes) if missed is None else missed - 1
+        metrics["waypoint_miss_max_m"] = round(max(passes), 3)
+        if missed is not None:
+            reasons.append(
+                f"Waypoint {missed} of {len(mission.waypoints)} was not reached in order: the "
+                f"closest pass was {passes[-1]:.2f} m; the limit is {WAYPOINT_REACH_M:g} m"
             )
 
         start = times[flown[0]]

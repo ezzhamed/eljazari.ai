@@ -39,9 +39,8 @@ import uuid
 from typing import Any, Optional
 
 import structlog
-from langchain_ollama import OllamaLLM
 
-from config.settings import settings
+from services.llm_service import RoleLLM
 from .performance_models import (
     AnalysisPlan,
     AnalysisTask,
@@ -103,11 +102,7 @@ class PerformanceMonitorAgent:
     """
 
     def __init__(self) -> None:
-        self.llm = OllamaLLM(
-            base_url=settings.ollama_base_url,
-            model=settings.ollama_default_model,
-            temperature=0.2,
-        )
+        self.llm = RoleLLM("default", temperature=0.2)
         # Session state (populated by analyze_project)
         self._logs: Optional[FlightLogs] = None
         self._project_id: str = ""

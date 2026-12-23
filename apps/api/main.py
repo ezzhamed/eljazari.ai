@@ -5,6 +5,7 @@ import logging
 import shutil
 import subprocess
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -61,6 +62,18 @@ def ensure_docker_services():
         logger.warning("Failed to start Docker services: %s", e, exc_info=True)
 
 
+async def _fail_interrupted_runs(started: datetime) -> None:
+    from services.pipeline_runtime import fail_interrupted_runs
+
+    if settings.resolved_checkpoint_backend == "postgres":
+        # Another worker may have created a project whose run is about to start.
+        await asyncio.sleep(60)
+    try:
+        await fail_interrupted_runs(started)
+    except Exception as exc:
+        logger.warning("Could not check for interrupted runs: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("eljazari.ai API starting up")
@@ -108,9 +121,11 @@ async def lifespan(app: FastAPI):
     logger.info("Socket.io event handlers registered (pipeline + GCS)")
     # Pipelines emit from worker threads; route their events through this loop.
     bind_server_loop(asyncio.get_running_loop())
+    interrupted = asyncio.create_task(_fail_interrupted_runs(datetime.now(timezone.utc)))
 
     yield
 
+    interrupted.cancel()
     bind_server_loop(None)
 
     from db.session import engine as _engine
@@ -121,7 +136,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.1.0-alpha.1",
+    version="2.0.0",
     description=(
         "Build and test a drone from a prompt - multi-agent drone design and simulation platform.\n\n"
         "Auth: POST `/api/auth/token` -> `{ access_token }` -> "
@@ -221,9 +236,20 @@ async def unhandled_error(request: Request, exc: Exception):
     return response
 
 
-from routers import agents, auth, code, design, files, monitor, projects, simulation  # noqa: E402
+from routers import (  # noqa: E402
+    agents,
+    auth,
+    code,
+    design,
+    files,
+    llm,
+    monitor,
+    projects,
+    simulation,
+)
 
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
+app.include_router(llm.router, prefix="/api/llm", tags=["llm"])
 app.include_router(projects.router, prefix="/api/projects", tags=["projects"])
 app.include_router(agents.router, prefix="/api/agents", tags=["agents"])
 app.include_router(design.router, prefix="/api/projects", tags=["design"])

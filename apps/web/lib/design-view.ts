@@ -53,6 +53,10 @@ export interface DesignView {
   } | null
   /** How the design was produced: rag_llm, llm_only or rule_based. */
   method: string | null
+  /** provider/model that wrote it, when a language model did. */
+  model: string | null
+  /** Why the model's own design was replaced by the baseline. */
+  rejected: string | null
 }
 
 function obj(value: unknown): Json {
@@ -71,6 +75,12 @@ function str(...values: unknown[]): string | null {
     if (typeof value === 'string' && value.trim()) return value.trim()
   }
   return null
+}
+
+/** Why the model's design was not used: it failed the checks, or never arrived. */
+function rejection(diagnostics: Record<string, unknown>): string | null {
+  const reason = str(diagnostics.rejected_candidate) ?? str(diagnostics.fallback_reason)
+  return reason === 'llm_timeout' ? 'The model did not answer in time' : reason
 }
 
 export function readDesign(design: unknown): DesignView | null {
@@ -149,6 +159,8 @@ export function readDesign(design: unknown): DesignView | null {
         }
       : null,
     method: str(generation.method),
+    model: str(obj(generation.diagnostics).llm_model),
+    rejected: rejection(obj(generation.diagnostics)),
   }
 }
 
@@ -162,4 +174,6 @@ export const METHOD_LABEL: Record<string, string> = {
   rag_llm: 'Language model with AircraftVerse references',
   llm_only: 'Language model without references',
   rule_based: 'Deterministic baseline (the model’s design was not usable)',
+  rag_llm_repaired: 'Deterministic baseline: the model’s own design failed the checks',
+  llm_only_repaired: 'Deterministic baseline: the model’s own design failed the checks',
 }

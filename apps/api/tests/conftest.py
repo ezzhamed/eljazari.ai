@@ -42,6 +42,20 @@ def _in_memory_design_index(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_developer_simulator(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests off the simulator the developer's .env selects.
+
+    A .env that forced the WSL runtime and required a real flight failed 17 tests
+    on a machine whose WSL distribution was gone. Tests that need a runtime set it.
+    """
+    from config.settings import settings
+
+    monkeypatch.setattr(settings, "sitl_require_real", False)
+    monkeypatch.setattr(settings, "sitl_force_runtime", "")
+    monkeypatch.setattr(settings, "sitl_runtime", "auto")
+
+
+@pytest.fixture(autouse=True)
 def _private_storage(monkeypatch: pytest.MonkeyPatch):
     """Keep tests out of the configured storage directory.
 

@@ -12,7 +12,7 @@ x-api-common: &api-common
     ENABLE_API_DOCS: 'false'
     ALLOW_ANONYMOUS_AUTH: 'false'
     ACCESS_TOKEN_EXPIRE_HOURS: ${ACCESS_TOKEN_EXPIRE_HOURS:-24}
-    API_SECRET_KEY: ${API_SECRET_KEY:-change-me-in-production-32-chars!!}
+    API_SECRET_KEY: ${API_SECRET_KEY:?API_SECRET_KEY must be set for production}
     DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-drone}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-droneprompt}
     REDIS_URL: redis://redis:6379/0
     # Several API workers share pipeline events through Redis; see Dockerfile.api.
@@ -20,6 +20,16 @@ x-api-common: &api-common
     ELJAZARI_SOCKETIO_MESSAGE_QUEUE: redis://redis:6379/3
     CELERY_BROKER_URL: redis://redis:6379/1
     CELERY_RESULT_BACKEND: redis://redis:6379/2
+    LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+    LLM_DESIGN_MODEL: ${LLM_DESIGN_MODEL:-}
+    LLM_CODE_MODEL: ${LLM_CODE_MODEL:-}
+    LLM_EVAL_MODEL: ${LLM_EVAL_MODEL:-}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    LLM_CUSTOM_BASE_URL: ${LLM_CUSTOM_BASE_URL:-}
+    LLM_CUSTOM_API_KEY: ${LLM_CUSTOM_API_KEY:-}
     OLLAMA_BASE_URL: http://ollama:11434
     OLLAMA_DEFAULT_MODEL: ${OLLAMA_DEFAULT_MODEL:-llama3.2:latest}
     OLLAMA_CODE_MODEL: ${OLLAMA_CODE_MODEL:-qwen2.5-coder:7b}

@@ -29,7 +29,7 @@ keywords:
   - retrieval-augmented-generation
   - ai-safety
 license: MIT
-version: 0.1.0-alpha.1
+version: 2.0.0
 references:
   - type: data
     title: "AircraftVerse: A Large-Scale Multimodal Dataset of Aerial Vehicle Designs"

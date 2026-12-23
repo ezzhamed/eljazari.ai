@@ -15,7 +15,7 @@ This document covers the deep architectural principles, data flows, and module-l
 |-------|------|------------|--------|-------|
 | **Orchestrator** | Central coordinator, HITL, checkpointing | LangGraph + LangSmith | ✅ Built | — |
 | **Agent 1: Design** | Text → JSON design tree | AircraftVerse RAG + SQLite/NumPy | ✅ Built | arxiv:2504.08981 |
-| **Agent 2: Code** | Design + mission → PX4 code | GSCE + Ollama (Qwen2.5) | ✅ Built | arxiv:2502.12531 |
+| **Agent 2: Code** | Design + mission → PX4 code | GSCE + LLM (Ollama or API key) | ✅ Built | arxiv:2502.12531 |
 | **Agent 3: Safety** | 3-pillar AST + reachability + RAG | SafeLLMSupervisionLayer | ✅ Built | — |
 | **Agent 4: Test** | Closed-loop sim + semantic eval | Gazebo + MAVSDK | ✅ Built | arxiv:2507.01930 |
 | **Agent 5: Monitor** | Logs → performance analysis | ReActEval (Hitachi) + Head/Worker | ✅ Built | arxiv:2510.00259 |
@@ -104,21 +104,25 @@ GSCE (Guidelines · Skill APIs · Constraints · Examples) 4-layer framework for
 
 ---
 
-### Phase 1.3 — MVP Frontend (Next.js 14)
+### Web app (Next.js 15)
 
-Full App Router dashboard with real-time pipeline visualization.
+One window: the conversation on the left, a tabbed panel on the right. `components/app/Workspace.tsx` is the shell.
 
-| Page / Component | File | Description |
-|-----------------|------|-------------|
-| Hero / Landing | `app/page.tsx` | Prompt input, quick examples, animated pipeline steps |
-| Dashboard | `app/dashboard/` | Two-column layout with animated sidebar timeline |
-| Design Page | `dashboard/design/page.tsx` | 3D viewer + recursive JSON tree + SpecCard grid + HITLModal |
-| Code Page | `dashboard/code/page.tsx` | Monaco editor + GSCE constraints + Safety report |
-| Simulate Page | `dashboard/simulate/page.tsx` | XTerm terminal + 3D/2D flight path + Recharts + Semantic feed |
-| Monitor Page | `dashboard/monitor/page.tsx` | KPI cards + ScoreRing + QualityRadar + Recommendations |
-| 3D Viewer | `dashboard/viewer/page.tsx` | Full-screen drone model / flight path toggle |
+| Part | File | Description |
+|------|------|-------------|
+| Conversation | `components/app/Conversation.tsx` | What each stage produced, read from the run's state; approvals; files |
+| Message box | `components/app/Composer.tsx` | Starts a mission, or changes the design or code under review |
+| Models | `components/app/ModelPicker.tsx`, `ModelSettings.tsx` | Provider, key and one model per role |
+| Tabs | `components/app/TabStrip.tsx`, `nav.ts` | Pages of the panel; a stage opens its tab when it has output |
+| Summary | `dashboard/page.tsx` | The run at a glance |
+| Review | `dashboard/design/page.tsx` | Design, weights and components |
+| CAD Explorer | `dashboard/viewer/page.tsx` | The airframe to scale, with attitude, poses, parts and export |
+| mission.py | `dashboard/code/page.tsx` | Mission code and safety report |
+| Flight | `dashboard/simulate/page.tsx` | Flight path, charts and simulator log |
+| Report | `dashboard/monitor/page.tsx` | Verdict, scores and recommendations |
+| Ground control | `dashboard/gcs/page.tsx` | Map and instruments |
 
-**DroneViewer features:** parametric mesh, URDF overlay, view modes (solid/wireframe/transparent), animated propellers, click annotations, screenshot export, camera presets, ground grid + compass.
+The airframe geometry comes from `components/drone-viewer/resolve-design.ts` (dimensions) and `airframe.ts` (motor layout and blades), in metres.
 
 **FlightPathViewer features:** smooth TubeGeometry path, animated drone follower, waypoint hover tooltips, altitude profile chart, playback controls (play/pause/reset/seek).
 
@@ -535,7 +539,9 @@ eljazari/
 │   │   │   ├── px4_service.py            # MAVSDK + simulated fallback
 │   │   │   ├── failure_injector.py       # Phase 13 — 7 fault scenarios + probes
 │   │   │   ├── sitl_environment.py       # Phase 9 — 9 env scenarios + PX4 params
-│   │   │   ├── llm_service.py            # Ollama HTTP wrapper
+│   │   │   ├── llm_config.py             # Provider catalogue + active configuration
+│   │   │   ├── llm_settings.py           # Per-user provider, models and encrypted keys
+│   │   │   ├── llm_service.py            # Ollama, Anthropic and OpenAI-compatible calls
 │   │   │   └── storage_service.py        # File storage
 │   │   ├── utils/
 │   │   │   ├── coordinates.py            # Phase 8 — NED↔LLA (WGS84)
@@ -544,45 +550,18 @@ eljazari/
 │   │   ├── tests/                        # 717 tests (15 suites)
 │   │   └── requirements.txt
 │   │
-│   └── web/                              # Next.js 14 Frontend
+│   └── web/                              # Next.js 15 frontend
 │       ├── app/
-│       │   ├── layout.tsx                # Root layout + providers
-│       │   ├── page.tsx                  # Hero + RTL prompt input
-│       │   ├── providers.tsx             # QueryClient + JWT bootstrap
-│       │   ├── globals.css               # Dark navy/green theme
-│       │   └── dashboard/
-│       │       ├── layout.tsx            # Two-column dashboard
-│       │       ├── DashboardHeader.tsx   # Nav + WS indicator
-│       │       ├── page.tsx              # Phase overview cards
-│       │       ├── design/page.tsx       # 3D viewer + JSON tree + HITL
-│       │       ├── code/page.tsx         # Monaco + safety report + HITL
-│       │       ├── simulate/page.tsx     # Terminal + map + charts + obs
-│       │       ├── monitor/page.tsx      # KPI + radar + recommendations
-│       │       ├── viewer/page.tsx       # Standalone 3D viewer
-│       │       └── gcs/page.tsx          # WebGCS ground control station
+│       │   ├── layout.tsx                # Root layout, providers and workspace
+│       │   ├── page.tsx                  # Redirects to the CAD Explorer
+│       │   ├── globals.css               # Theme
+│       │   └── dashboard/                # One folder per panel tab (see "Web app")
 │       ├── components/
-│       │   ├── drone-viewer/
-│       │   │   ├── DroneViewer.tsx       # Full 3D viewer
-│       │   │   ├── FlightPathViewer.tsx  # Flight path + animated drone
-│       │   │   ├── TelemetryOverlay.tsx  # Real-time HUD
-│       │   │   ├── URDFLoader.tsx        # Custom URDF parser
-│       │   │   └── controls.ts           # Types, colours, presets
-│       │   ├── gcs/
-│       │   │   ├── LeafletMap.tsx        # Interactive satellite map
-│       │   │   ├── TelemetryDashboard.tsx # SVG instrument panel
-│       │   │   ├── ParameterTuning.tsx   # PID gains panel
-│       │   │   ├── MissionControls.tsx   # Flight command buttons
-│       │   │   ├── AttitudeIndicator.tsx # Artificial horizon
-│       │   │   ├── MapView.tsx           # NED SVG map
-│       │   │   └── EventLog.tsx          # Filterable event log + CSV
-│       │   ├── pipeline/
-│       │   │   └── PipelineTimeline.tsx  # Animated sidebar timeline
-│       │   ├── charts/
-│       │   │   └── TelemetryCharts.tsx   # Altitude / Speed / Battery
-│       │   ├── code/
-│       │   │   └── CodeEditor.tsx        # Monaco drone-dark theme
-│       │   └── terminal/
-│       │       └── SimulationTerminal.tsx # XTerm.js log stream
+│       │   ├── app/                      # Workspace, conversation, tabs, model settings
+│       │   ├── drone-viewer/             # CAD Explorer, airframe model, flight path
+│       │   ├── gcs/                      # Map, instruments, mission controls
+│       │   ├── charts/ code/ monitor/ terminal/
+│       │   └── ui/                       # Shared controls
 │       └── lib/
 │           ├── api.ts                    # Typed fetch client (20+ endpoints)
 │           ├── hooks/

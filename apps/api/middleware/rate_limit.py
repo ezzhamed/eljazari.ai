@@ -70,6 +70,9 @@ simulation_start_limit = limiter.limit("5/minute")
 # File downloads: 20 per minute
 file_download_limit = limiter.limit("20/minute")
 
+# Listing models and testing a key call the provider: 20 per minute
+llm_test_limit = limiter.limit("20/minute")
+
 # Dev token issuance: 10 per minute. The endpoint is disabled in production,
 # but an unthrottled token mint is worth capping wherever it does run.
 auth_token_limit = limiter.limit("10/minute")

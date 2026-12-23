@@ -21,6 +21,7 @@ import functools
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -29,7 +30,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from langchain_ollama import OllamaEmbeddings, OllamaLLM
+from langchain_ollama import OllamaEmbeddings
 
 from agents.design_models import (
     BatterySpec,
@@ -43,7 +44,10 @@ from agents.design_models import (
     PerformanceEstimate,
 )
 from config.settings import settings
-from services.llm_service import LLMService
+from agents.llm_schemas import DESIGN_SCHEMA
+from pipelines.resolved_drone import SUPPORTED_MULTIROTORS
+from services.llm_config import current_llm_config
+from services.llm_service import LLMService, RoleLLM, llm_budget_s
 from utils.mission_parser import parse_mission_spec
 
 logger = logging.getLogger(__name__)
@@ -60,6 +64,38 @@ RAG_QUERY_TIMEOUT_S = 60.0
 RAG_BUILD_TIMEOUT_S = 900.0
 LEGACY_LLM_TIMEOUT_S = 30
 DIRECT_LLM_TIMEOUT_S = settings.ollama_design_timeout_s
+# An eight-motor answer that lists every motor is about 450 tokens. The limit
+# used to be 350, which cut such an answer off and discarded the design.
+DESIGN_MAX_TOKENS = 800
+# The best Li-ion packs reach about 260 Wh/kg and LiPo about 200. A model that
+# writes a light battery with a large capacity invents flight time.
+MAX_BATTERY_WH_PER_KG = 280.0
+# Mach 0.8. Past it a propeller gains drag, not thrust, and the motor overheats
+# trying: a 2300 KV motor made for 5-inch propellers, given a 10-inch one.
+MAX_PROP_TIP_SPEED_M_S = 272.0
+
+
+def _stated_max_weight_g(prompt: str) -> float | None:
+    """«under 800g», «500 g max»: the whole aircraft, unless it names the payload."""
+    text = prompt.lower()
+    for match in re.finditer(
+        r"(?:under|less than|<)\s*(\d+(?:\.\d+)?)\s*g\b|(\d+(?:\.\d+)?)\s*g\s*(?:total|limit|max)",
+        text,
+    ):
+        around = text[max(0, match.start() - 30) : match.end() + 15]
+        if not re.search(r"payload|cargo|carry|camera|package|parcel|load", around):
+            return float(match.group(1) or match.group(2))
+    return None
+
+
+def _stated_battery_cells(prompt: str) -> int | None:
+    """«6S», or «6s battery». A lower-case «20s» alone is twenty seconds: it used to
+    be read as a 20-cell battery, which discarded every design for such a request."""
+    match = re.search(r"\b(\d{1,2})S\b", prompt) or re.search(
+        r"\b(\d{1,2})\s*s\s+(?:li|battery|pack)", prompt.lower()
+    )
+    cells = int(match.group(1)) if match else 0
+    return cells if 1 <= cells <= 14 else None
 
 
 def get_aircraftverse_path() -> Path:
@@ -253,8 +289,8 @@ class PerformanceCalculator:
         return voltage * 8.5
 
     def _parse_prop_size(self, spec: str) -> float:
-        # "5x4.5" / "5X4.5" explicit notation
-        m = re.match(r"(\d+(?:\.\d+)?)[xX]", spec)
+        # "5x4.5" / "5X4.5" explicit notation; in "9450x5.0" the first part is a code.
+        m = re.match(r"(\d{1,2}(?:\.\d+)?)[xX]", spec)
         if m:
             return float(m.group(1))
         # 4-digit prop code "DDPP": first 2 digits ≥ 20 → diameter×10 (50→5.0 in);
@@ -262,9 +298,12 @@ class PerformanceCalculator:
         if re.match(r"^\d{4,}", spec):
             first_two = int(spec[:2])
             return first_two / 10.0 if first_two >= 20 else float(first_two)
-        # plain number
+        # Plain number; "950" is 9.5 inches written without its point.
         m = re.match(r"(\d+(?:\.\d+)?)", spec)
-        return float(m.group(1)) if m else 5.0
+        size = float(m.group(1)) if m else 5.0
+        while size > 40.0:
+            size /= 10.0
+        return size
 
     def _parse_prop_pitch(self, spec: str, diameter: float) -> float:
         """Extract propeller pitch in inches from a spec string like '5045' -> 4.5."""
@@ -716,6 +755,18 @@ class AircraftVerseRAG:
 # LLM system prompt
 # ─────────────────────────────────────────────────────────────
 
+# Ranges, not one worked example: gemma3:4b returned the example's own numbers
+# (250 mm, 2206-2300KV, 4S 5000 mAh) as its design for every request.
+_SIZING_GUIDE = (
+    "Sizing guide: payload up to 200 g: 5 to 7 inch propellers, 1300 to 2000 KV, 4S. "
+    "Payload 200 to 1000 g: 8 to 12 inch, 700 to 1100 KV, 4S to 6S. "
+    "Payload over 1000 g: 13 to 18 inch, 300 to 500 KV, 6S. "
+    "The arm must be at least 0.8 times the propeller diameter for four motors, 1.1 times for six "
+    "and 1.45 times for eight, or the propellers touch (1 inch is 25.4 mm). "
+    "LiPo weight_g is about cells * 3.7 * capacity_mah / 160. "
+    "Use a 4S or 6S battery unless the request states another.\n"
+)
+
 _SYSTEM_PROMPT = """\
 You are an expert UAV structural engineer with deep knowledge of the \
 AircraftVerse dataset (27,714 drone designs).
@@ -799,16 +850,11 @@ class DesignAgent:
             return None
 
     def __init__(self) -> None:
-        self.llm = OllamaLLM(
-            base_url=settings.ollama_base_url,
-            model=settings.ollama_design_model,
-            temperature=0.3,
-            client_kwargs={"timeout": LEGACY_LLM_TIMEOUT_S},
-        )
+        self.llm = RoleLLM("design", temperature=0.3, timeout_s=LEGACY_LLM_TIMEOUT_S)
         self.rag = AircraftVerseRAG(self._build_embeddings(), mode=settings.aircraftverse_rag_mode)
         self.calculator = PerformanceCalculator()
         self.llm_service = LLMService(timeout_s=DIRECT_LLM_TIMEOUT_S)
-        self._diagnostics: dict[str, float] = {}
+        self._diagnostics: dict[str, float | str] = {}
 
     async def run(self, prompt: str, feedback: str = "") -> DesignResult:
         """
@@ -840,6 +886,7 @@ class DesignAgent:
             response = await self._generate_design_response(prompt, similar, feedback)
             parse_t0 = time.monotonic()
             design_tree = self._parse_design(response)
+            design_tree = await self._corrected_design(prompt, similar, feedback, design_tree)
             self._diagnostics["parse_s"] = round(time.monotonic() - parse_t0, 2)
             logger.info(
                 "design.parse_complete",
@@ -852,14 +899,13 @@ class DesignAgent:
         except (asyncio.TimeoutError, TimeoutError):
             # asyncio.TimeoutError stringifies to "" — log the timeout budget
             # and observed latency explicitly so this isn't a silent fallback.
-            self._diagnostics.get("llm_timeout_s") or DIRECT_LLM_TIMEOUT_S
             logger.warning(
                 "LLM design generation timed out after %.1fs (budget %ss, model=%s) "
                 "— using rule-based fallback. Increase DRONEPROMPT_DESIGN_TIMEOUT_S or "
-                "use a smaller/warmer Ollama model if this recurs.",
+                "use a smaller or faster model if this recurs.",
                 float(self._diagnostics.get("llm_timeout_s") or 0.0),
-                DIRECT_LLM_TIMEOUT_S,
-                settings.ollama_design_model,
+                llm_budget_s(DIRECT_LLM_TIMEOUT_S),
+                current_llm_config().describe("design"),
             )
             self._diagnostics["fallback_reason"] = "llm_timeout"
             design_tree = self._rule_based_design(prompt)
@@ -899,79 +945,174 @@ class DesignAgent:
             raw_context=similar[:3],
         )
 
+    def _prepare_candidate(self, prompt: str, candidate: DroneDesignTree) -> DroneDesignTree:
+        """The candidate carrying the payload the request states."""
+        payload_g = parse_mission_spec(prompt).payload_g
+        if payload_g is None:
+            return candidate
+        candidate = candidate.model_copy(deep=True)
+        candidate.payload.installed_weight_g = payload_g
+        candidate.payload.max_weight_g = max(candidate.payload.max_weight_g, payload_g)
+        return candidate
+
+    def _design_violations(
+        self, prompt: str, candidate: DroneDesignTree, perf: PerformanceEstimate
+    ) -> list[str]:
+        """What the request or basic physics asks for and the candidate lacks."""
+        spec = parse_mission_spec(prompt)
+        violations = []
+        if spec.topology and candidate.topology != spec.topology:
+            violations.append(
+                f"Topology mismatch: candidate={candidate.topology}, expected={spec.topology}"
+            )
+        max_weight = _stated_max_weight_g(prompt)
+        if spec.max_total_mass_g is not None:
+            # «weighing 250 g in total», in either language.
+            max_weight = spec.max_total_mass_g
+        if max_weight and perf.total_weight_g > max_weight:
+            violations.append(
+                f"Weight violation: candidate={perf.total_weight_g}g, max_allowed={max_weight}g"
+            )
+        cells = _stated_battery_cells(prompt)
+        if cells and candidate.battery.cells != cells:
+            violations.append(
+                f"Battery cells mismatch: candidate={candidate.battery.cells}S, expected={cells}S"
+            )
+        requested_min = spec.duration_min or 0.0
+        if requested_min > 0 and perf.hover_time_s < requested_min * 60.0:
+            violations.append(
+                f"Flight time violation: candidate={round(perf.hover_time_s / 60.0, 1)} min, "
+                f"expected={round(requested_min, 1)} min"
+            )
+        expected_motors = TOPOLOGY_MOTORS.get(candidate.topology, len(candidate.propulsion) or 4)
+        if len(candidate.propulsion) != expected_motors:
+            violations.append(
+                f"Motor count: candidate={len(candidate.propulsion)}, expected={expected_motors}"
+            )
+        if spec.camera_required and candidate.payload.mount_type != "gimbal":
+            violations.append("The request needs a camera, so the payload mount must be a gimbal")
+        gap_mm, prop_mm = self._rotor_spacing_mm(candidate)
+        if gap_mm is not None and gap_mm <= prop_mm:
+            violations.append(
+                f"Propellers overlap: {prop_mm:.0f} mm discs with motors {gap_mm:.0f} mm apart; "
+                "lengthen the arms or use smaller propellers"
+            )
+        loaded_rpm = float((perf.aerodynamics or {}).get("loaded_rpm", 0.0))
+        tip_m_s = math.pi * prop_mm / 1000.0 * loaded_rpm / 60.0
+        if tip_m_s > MAX_PROP_TIP_SPEED_M_S:
+            violations.append(
+                f"Motor and propeller do not match: the {prop_mm / 25.4:.0f} inch propeller tips "
+                f"would reach {tip_m_s:.0f} m/s (limit {MAX_PROP_TIP_SPEED_M_S:.0f}) on "
+                f"{candidate.battery.cells}S; use a lower KV motor or a smaller propeller"
+            )
+        wh_per_kg = (
+            candidate.battery.cells
+            * 3.7
+            * candidate.battery.capacity_mah
+            / candidate.battery.weight_g
+        )
+        if wh_per_kg > MAX_BATTERY_WH_PER_KG:
+            violations.append(
+                f"Battery: {wh_per_kg:.0f} Wh/kg is more than a real pack stores "
+                f"(limit {MAX_BATTERY_WH_PER_KG:.0f}); its weight is too low for its capacity"
+            )
+        if perf.thrust_to_weight_ratio < 1.5:
+            violations.append(
+                f"Thrust to weight is {perf.thrust_to_weight_ratio}; at least 1.5 is needed"
+            )
+        if not violations and self._baseline_only_has_parts(prompt, candidate):
+            violations.append(
+                f"No catalogue motor, propeller and battery fit this {candidate.battery.cells}S design"
+            )
+        return violations
+
+    def _baseline_only_has_parts(self, prompt: str, candidate: DroneDesignTree) -> bool:
+        """Whether part selection will fail for this design but not for the baseline.
+
+        Otherwise the user approves a design that ends the run at the next stage.
+        When neither has parts the request itself is the reason, and the
+        selection stage reports it.
+        """
+        if candidate.topology.lower() not in SUPPORTED_MULTIROTORS:
+            return False
+        return not self._has_parts(prompt, candidate) and self._has_parts(
+            prompt, self._rule_based_design(prompt)
+        )
+
+    @staticmethod
+    def _has_parts(prompt: str, design: DroneDesignTree) -> bool:
+        from agents.component_selector_agent import ComponentSelectorAgent
+
+        spec = parse_mission_spec(prompt)
+        try:
+            ComponentSelectorAgent().select(
+                design=design,
+                payload_g=design.payload.design_load_g,
+                min_endurance_min=float(spec.duration_min or 5.0),
+                max_total_mass_g=spec.max_total_mass_g,
+            )
+        except (RuntimeError, ValueError):
+            return False
+        return True
+
+    def _rotor_spacing_mm(self, design: DroneDesignTree) -> tuple[float | None, float]:
+        """(distance between neighbouring motors, propeller diameter), in mm.
+
+        None where the motors are not evenly spaced around the centre (coaxial
+        pairs, a wing, a bicopter).
+        """
+        motors = TOPOLOGY_MOTORS.get(design.topology, 0)
+        diameter = 0.0
+        if design.propulsion:
+            diameter = 25.4 * self.calculator._parse_prop_size(design.propulsion[0].propeller)
+        if motors < 3 or design.frame.type.upper() == "X8":
+            return None, diameter
+        return 2.0 * design.frame.arm_length_mm * math.sin(math.pi / motors), diameter
+
     def _select_best_design(
         self,
         prompt: str,
         candidate: DroneDesignTree,
         method: str,
     ) -> tuple[DroneDesignTree, PerformanceEstimate, str, int]:
-        spec = parse_mission_spec(prompt)
-        if spec.payload_g is not None:
-            candidate = candidate.model_copy(deep=True)
-            candidate.payload.installed_weight_g = spec.payload_g
-            candidate.payload.max_weight_g = max(candidate.payload.max_weight_g, spec.payload_g)
+        candidate = self._prepare_candidate(prompt, candidate)
         candidate_perf = self.calculator.estimate(candidate)
-        baseline = self._rule_based_design(prompt)
-        baseline_perf = self.calculator.estimate(baseline)
-
-        requested_duration_s = (spec.duration_min or 0.0) * 60.0
-        expected_motors = TOPOLOGY_MOTORS.get(candidate.topology, len(candidate.propulsion) or 4)
-        # Hard constraints validation (Constraint Validation Gate)
-        lowered = prompt.lower()
-
-        # 1. Max weight constraint (e.g. "under 800g" -> 800.0)
-        max_weight: float | None = None
-        w_match = re.search(r"(?:under|less than|<|weight under)\s*(\d+(?:\.\d+)?)\s*g", lowered)
-        if not w_match:
-            w_match = re.search(r"(\d+(?:\.\d+)?)\s*g\s*(?:total|limit|max)", lowered)
-        if w_match:
-            max_weight = float(w_match.group(1))
-        if spec.max_total_mass_g is not None:
-            # «weighing 250 g in total», in either language.
-            max_weight = spec.max_total_mass_g
-
-        # 2. Battery cells constraint (e.g. "4S" -> 4)
-        req_cells: int | None = None
-        c_match = re.search(r"\b(\d+)\s*s\b", lowered)
-        if c_match:
-            req_cells = int(c_match.group(1))
-
-        # Check for constraint violations
-        violations = []
-        if spec.topology and candidate.topology != spec.topology:
-            violations.append(
-                f"Topology mismatch: candidate={candidate.topology}, expected={spec.topology}"
-            )
-        if max_weight and candidate_perf.total_weight_g > max_weight:
-            violations.append(
-                f"Weight violation: candidate={candidate_perf.total_weight_g}g, max_allowed={max_weight}g"
-            )
-        if req_cells and candidate.battery.cells != req_cells:
-            violations.append(
-                f"Battery cells mismatch: candidate={candidate.battery.cells}S, expected={req_cells}S"
-            )
-        if requested_duration_s > 0 and candidate_perf.hover_time_s < requested_duration_s:
-            violations.append(
-                f"Flight time violation: candidate={round(candidate_perf.hover_time_s / 60.0, 1)} min, expected={round(requested_duration_s / 60.0, 1)} min"
-            )
-
-        if violations:
+        violations = self._design_violations(prompt, candidate, candidate_perf)
+        if violations and settings.design_max_repair_attempts > 0:
             logger.warning(
                 "Design validation failed: %s — rejecting candidate, using baseline",
                 ", ".join(violations),
             )
-
-        needs_repair = (
-            len(candidate.propulsion) != expected_motors
-            or (spec.camera_required and candidate.payload.mount_type != "gimbal")
-            or candidate_perf.thrust_to_weight_ratio < 1.5
-            or bool(violations)
-        )
-
-        if needs_repair and settings.design_max_repair_attempts > 0:
-            return baseline, baseline_perf, f"{method}_repaired", 1
-
+            baseline = self._rule_based_design(prompt)
+            self._diagnostics["rejected_candidate"] = "; ".join(violations)[:300]
+            return baseline, self.calculator.estimate(baseline), f"{method}_repaired", 1
         return candidate, candidate_perf, method, 0
+
+    async def _corrected_design(
+        self, prompt: str, similar: list[dict[str, Any]], feedback: str, first: DroneDesignTree
+    ) -> DroneDesignTree:
+        """Ask once more, naming what the first answer missed.
+
+        Only for cloud models: on a laptop CPU a second answer takes minutes, and
+        the rule-based baseline is there either way. Closed-loop correction is
+        what lifted LLM-to-PX4 success in arXiv:2512.02002.
+        """
+        if self._is_mock_llm() or current_llm_config().spec.is_local:
+            return first
+        prepared = self._prepare_candidate(prompt, first)
+        violations = self._design_violations(prompt, prepared, self.calculator.estimate(prepared))
+        if not violations:
+            return first
+        notes = "The previous answer failed these checks: " + "; ".join(violations)
+        self._diagnostics["correction_requested"] = "; ".join(violations)[:300]
+        try:
+            response = await self._generate_design_response(
+                prompt, similar, f"{feedback.strip()}\n{notes}".strip()
+            )
+            return self._parse_design(response)
+        except Exception as exc:
+            logger.warning("Design correction failed (%s); keeping the first answer", exc)
+            return first
 
     async def _generate_design_response(
         self,
@@ -983,18 +1124,20 @@ class DesignAgent:
             llm_prompt = self._build_prompt(prompt, similar, feedback)
             return await asyncio.wait_for(
                 self.llm.ainvoke(llm_prompt),
-                timeout=LEGACY_LLM_TIMEOUT_S,
+                timeout=llm_budget_s(LEGACY_LLM_TIMEOUT_S),
             )
 
         compact_prompt = self._build_direct_prompt(prompt, similar, feedback)
+        self._diagnostics["llm_model"] = current_llm_config().describe("design")
         llm_t0 = time.monotonic()
         try:
             response = await self.llm_service.generate(
                 compact_prompt,
-                model=settings.ollama_design_model,
+                role="design",
                 temperature=0.1,
-                response_format={"type": "object"},
-                options={"num_predict": 350},
+                schema=DESIGN_SCHEMA,
+                schema_name="drone_design",
+                max_tokens=DESIGN_MAX_TOKENS,
                 request_timeout=DIRECT_LLM_TIMEOUT_S,
             )
             self._diagnostics["llm_response_s"] = round(time.monotonic() - llm_t0, 2)
@@ -1188,15 +1331,14 @@ class DesignAgent:
             f"duration_min={requested_duration}, square_size_m={requested_square}.\n"
             f"Reference designs:\n{context_block}\n"
             f"Feedback: {feedback_block}\n"
-            "Schema: "
-            '{"topology":"quadcopter|hexacopter|octocopter|tricopter|bicopter|fixed_wing",'
-            '"frame":{"type":"X|H|Y|V|X8|wing","arm_length_mm":250,'
-            '"center_body":{"length":180,"width":120,"height":45}},'
-            '"propulsion":[{"motor":"2206-2300KV","propeller":"5045","position":"front_left"}],'
-            '"battery":{"type":"LiPo","cells":4,"capacity_mah":5000,"weight_g":480},'
-            '"payload":{"max_weight_g":500,"mount_type":"bottom|top|front|gimbal"},'
-            '"electronics":{"flight_controller":"PX4","gps":true,"compass":true}}.\n'
-            "Rules: match propulsion count to topology; choose efficient motors/props for endurance; "
+            "Fields: topology; frame (type, arm_length_mm from centre to motor, center_body in mm); "
+            "propulsion (motor as stator size and KV such as SSHH-####KV, propeller as four digits, "
+            "diameter then pitch in inches, position); battery (type, cells, capacity_mah, weight_g); "
+            "payload (max_weight_g, mount_type); electronics (flight_controller PX4, gps, compass).\n"
+            f"{_SIZING_GUIDE}"
+            "Rules: size the aircraft for this request. When every motor is the same, list one "
+            "propulsion entry and it is repeated for each position. Fill every number with your own "
+            "estimate, never null. Choose efficient motors and propellers for endurance; "
             "use gimbal payload when photography/camera is requested; output JSON only."
         )
 
@@ -1332,14 +1474,14 @@ class DesignAgent:
             and any(w in words for w in ["cargo", "delivery", "heavy", "load", "freight"])
         ):
             topo = "hexacopter"
-            arm_mm, motor, prop = 380, "4114-320KV", "1555"
+            arm_mm, motor, prop = 430, "4114-320KV", "1555"
             cells, cap, bat_w, pay = 6, 10000, 950, 3000
         elif spec.topology == "octocopter" or (
             open_topology
             and any(w in words for w in ["octo", "industrial", "inspection", "redundancy"])
         ):
             topo = "octocopter"
-            arm_mm, motor, prop = 350, "5010-340KV", "1555"
+            arm_mm, motor, prop = 550, "5010-340KV", "1555"
             cells, cap, bat_w, pay = 6, 16000, 1500, 3000
         elif spec.topology == "tricopter":
             topo = "tricopter"

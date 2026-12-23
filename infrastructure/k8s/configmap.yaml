@@ -7,13 +7,23 @@ metadata:
     app.kubernetes.io/part-of: droneprompt
 data:
   # API settings
+  ENVIRONMENT: "production"
   DEBUG: "false"
   LOG_LEVEL: "info"
+  CHECKPOINT_BACKEND: "postgres"
+  ENABLE_API_DOCS: "false"
+  ALLOW_ANONYMOUS_AUTH: "false"
+  CORS_ORIGINS: "https://eljazari.ai"
+  TRUSTED_HOSTS: "api.eljazari.ai,eljazari.ai"
+  AIRCRAFTVERSE_PATH: "/app/data/aircraftverse/designs.json"
+  STORAGE_PATH: "/app/storage"
   MAX_ALTITUDE_M: "120.0"
   MAX_SPEED_MS: "15.0"
   MAX_SIMULATION_ITERATIONS: "5"
 
-  # LLM
+  # LLM. For a cloud provider set its key in droneprompt-secrets
+  # (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY).
+  LLM_PROVIDER: "ollama"
   OLLAMA_DEFAULT_MODEL: "qwen2.5:7b"
   OLLAMA_CODE_MODEL: "qwen2.5-coder:7b"
   OLLAMA_EVAL_MODEL: "llama3.2:3b"
@@ -23,6 +33,7 @@ data:
   REDIS_URL: "redis://redis-service.droneprompt.svc.cluster.local:6379/0"
   CELERY_BROKER_URL: "redis://redis-service.droneprompt.svc.cluster.local:6379/1"
   CELERY_RESULT_BACKEND: "redis://redis-service.droneprompt.svc.cluster.local:6379/2"
+  ELJAZARI_SOCKETIO_MESSAGE_QUEUE: "redis://redis-service.droneprompt.svc.cluster.local:6379/3"
 
   # Frontend public URLs (set per environment)
   NEXT_PUBLIC_API_URL: "https://api.eljazari.ai"

@@ -17,6 +17,8 @@ export function useStageStatuses(): Record<StageId, StageStatus> {
   const hasFlight = useDroneStore((s) => s.simulations.length > 0 && s.simulationStatus !== 'failed')
   const hasReport = useDroneStore((s) => s.performanceReport !== null)
 
+  const blocked = useDroneStore((s) => s.performanceReport?.validation?.status === 'blocked')
+
   let failed: StageId | null = null
   if (phase === 'error') {
     const produced: Record<StageId, boolean> = {
@@ -31,7 +33,13 @@ export function useStageStatuses(): Record<StageId, StageStatus> {
     failed = STAGES.find((stage) => !produced[stage.id])?.id ?? 'monitoring'
   }
 
-  return Object.fromEntries(
+  const statuses = Object.fromEntries(
     STAGES.map((stage) => [stage.id, stageStatus(stage.id, phase, failed)]),
   ) as Record<StageId, StageStatus>
+  // The run reaches its end without a simulator, but that stage was not done.
+  if (phase === 'complete' && blocked) {
+    statuses.simulation = 'error'
+    statuses.monitoring = 'pending'
+  }
+  return statuses
 }

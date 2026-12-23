@@ -19,13 +19,13 @@ flower==2.0.1
 
 # LangGraph + LangChain
 langgraph==1.2.7
-langgraph-checkpoint-postgres==3.1.3
+langgraph-checkpoint-postgres==3.3.0
 psycopg[binary,pool]==3.3.6
 psycopg-pool==3.3.2
 langchain==1.3.11
 langchain-community==0.4.2
 langchain-ollama==1.1.0
-langsmith==0.9.7
+langsmith==0.16.12
 
 # HTTP & WebSocket
 httpx==0.27.0
@@ -35,13 +35,12 @@ python-socketio[asyncio_client]==5.16.3
 
 # Auth & Security
 PyJWT[crypto]==2.15.1
+# Encrypts saved model-provider keys (services/llm_settings.py)
+cryptography==51.0.1
 passlib[bcrypt]==1.7.4
 
 # Rate Limiting
 slowapi==0.1.9
-
-# PDF generation (optional)
-reportlab==4.2.5
 
 # Simulation / Drone
 mavsdk==3.10.1
@@ -53,13 +52,13 @@ trimesh==4.4.9
 
 # Design Agent RAG (AircraftVerse)
 sentence-transformers==5.6.0
-transformers==5.13.0
+transformers==5.25.0
 
 # Utilities
 structlog==24.4.0
 tenacity==8.5.0
 # Simulator host lock (services/gazebo_service.py)
-filelock==4.2.7
+filelock==4.7.0
 
 # Testing
 pytest==9.1.1

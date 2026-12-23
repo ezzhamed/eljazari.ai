@@ -41,10 +41,11 @@ class MonitorReport(Base):
         nullable=False,
         index=True,
     )
-    simulation_id: Mapped[uuid.UUID] = mapped_column(
+    # None when the simulation was blocked: there is a verdict but no flight.
+    simulation_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("simulations.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     analysis_type: Mapped[AnalysisType] = mapped_column(
@@ -67,7 +68,9 @@ class MonitorReport(Base):
 
     # Relationships
     project: Mapped[Project] = relationship("Project", back_populates="monitor_reports")
-    simulation: Mapped[Simulation] = relationship("Simulation", back_populates="monitor_reports")
+    simulation: Mapped[Simulation | None] = relationship(
+        "Simulation", back_populates="monitor_reports"
+    )
 
     def __repr__(self) -> str:
         return f"<MonitorReport id={self.id} type={self.analysis_type} severity={self.severity}>"

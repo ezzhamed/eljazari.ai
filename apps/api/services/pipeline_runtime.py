@@ -8,9 +8,13 @@ import threading
 import time
 import uuid
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Any
 
 from config.settings import settings
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -20,7 +24,7 @@ from db.session import AsyncSessionLocal, use_session_factory
 from models.design import DesignStatus
 from models.flight_log import LogType
 from models.monitor_report import AnalysisType, Severity
-from models.project import ProjectStatus
+from models.project import Project, ProjectStatus
 from models.simulation import SimulationStatus
 from repositories.design import DesignRepository
 from repositories.flight_log import FlightLogRepository
@@ -35,6 +39,8 @@ from schemas.flight_log import FlightLogCreate
 from schemas.generated_code import GeneratedCodeCreate, GeneratedCodeUpdate
 from schemas.monitor_report import MonitorReportCreate
 from schemas.simulation import SimulationUpdate
+from services.llm_config import LLMConfig, environment_config, use_llm_config
+from services.llm_settings import load_project_config
 from services.observations import parse_observations
 from services.project_access import parse_project_uuid
 from ws.socket_manager import broadcast_to_project
@@ -92,6 +98,83 @@ def _build_worker_session_factory() -> tuple[Any, async_sessionmaker[AsyncSessio
     return engine, session_factory
 
 
+async def _owner_llm_config(
+    project_id: str, session_factory: async_sessionmaker[AsyncSession]
+) -> LLMConfig | None:
+    """The model settings of the project's owner; None = the server's own.
+
+    Unreadable settings fall back to the server's only when that is the local
+    model: a prompt whose owner chose to stay local must not reach a cloud
+    provider because of a database error.
+    """
+    try:
+        async with session_factory() as db:
+            return await load_project_config(db, parse_project_uuid(project_id))
+    except (SQLAlchemyError, OSError, HTTPException) as exc:
+        if not environment_config().spec.is_local:
+            logger.error("Model settings of project %s not readable; run refused", project_id)
+            raise
+        logger.warning(
+            "Model settings of project %s not readable (%s); using the local model",
+            project_id,
+            type(exc).__name__,
+        )
+        return None
+
+
+async def _report_crash(project_id: str, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    """Tell the project's page that its run died; it would otherwise wait forever."""
+    event = {
+        "event": "pipeline_failed",
+        "data": {"reason": "The run stopped on an internal error. The server log has the details."},
+    }
+    await _persist_pipeline_event(project_id, event, session_factory=session_factory)
+    for ws_event, payload in _ws_messages_from_event(project_id, event):
+        await broadcast_to_project(project_id, ws_event, payload)
+
+
+async def fail_interrupted_runs(before: datetime) -> int:
+    """Mark runs as failed whose process stopped while they were working.
+
+    A run lives in a thread of the API process. When that process stopped, the
+    project stayed "designing" for good and its page waited for events that no one
+    would send. ``before`` is when this process started: a project last touched
+    before that, whose run lock is free, has no run behind it. A run that waits at
+    a review gate is left alone when its checkpoint survived.
+    """
+    active = (
+        ProjectStatus.designing,
+        ProjectStatus.coding,
+        ProjectStatus.simulating,
+        ProjectStatus.testing,
+        ProjectStatus.monitoring,
+    )
+    stale = (Project.status.in_(active), Project.updated_at < before)
+    async with AsyncSessionLocal() as db:
+        ids = (await db.execute(select(Project.id).where(*stale))).scalars().all()
+    failed = 0
+    for project_id in ids:
+        async with project_run_lock(str(project_id)) as owned:
+            if not owned or await _ORCHESTRATOR.is_awaiting_review(str(project_id)):
+                continue
+            async with AsyncSessionLocal() as db:
+                # It may have ended between the query and the lock.
+                query = select(Project.id).where(Project.id == project_id, *stale)
+                if (await db.execute(query)).scalar_one_or_none() is None:
+                    continue
+            await _persist_pipeline_event(
+                str(project_id),
+                {
+                    "event": "pipeline_failed",
+                    "data": {"reason": "The server restarted while this run was in progress."},
+                },
+            )
+            failed += 1
+    if failed:
+        logger.warning("Marked %d interrupted run(s) as failed", failed)
+    return failed
+
+
 async def _run_pipeline(project_id: str, prompt: str) -> None:
     async with project_run_lock(project_id) as owned:
         if not owned:
@@ -99,13 +182,17 @@ async def _run_pipeline(project_id: str, prompt: str) -> None:
             return
         engine, session_factory = _build_worker_session_factory()
         try:
-            with use_session_factory(session_factory):
+            config = await _owner_llm_config(project_id, session_factory)
+            with use_session_factory(session_factory), use_llm_config(config):
                 async for event in _ORCHESTRATOR.run(prompt, project_id=project_id):
                     await _persist_pipeline_event(
                         project_id, event, session_factory=session_factory
                     )
                     for ws_event, payload in _ws_messages_from_event(project_id, event):
                         await broadcast_to_project(project_id, ws_event, payload)
+        except Exception:
+            await _report_crash(project_id, session_factory)
+            raise
         finally:
             await engine.dispose()
 
@@ -174,7 +261,8 @@ async def _continue_owned_pipeline(
     # engine's pool cannot be used here — hence the per-run factory.
     engine, session_factory = _build_worker_session_factory()
     try:
-        with use_session_factory(session_factory):
+        config = await _owner_llm_config(project_id, session_factory)
+        with use_session_factory(session_factory), use_llm_config(config):
             if approved:
                 await _ORCHESTRATOR.approve(project_id, phase=resolved_phase, feedback=feedback)
                 await _persist_hitl_approval(
@@ -198,6 +286,9 @@ async def _continue_owned_pipeline(
                 await _persist_pipeline_event(project_id, event, session_factory=session_factory)
                 for ws_event, payload in _ws_messages_from_event(project_id, event):
                     await broadcast_to_project(project_id, ws_event, payload)
+    except Exception:
+        await _report_crash(project_id, session_factory)
+        raise
     finally:
         await engine.dispose()
 
@@ -278,6 +369,10 @@ def _node_messages_from_event(
 
     if event_type == "pipeline_complete":
         return [("phase_changed", {"project_id": project_id, "phase": "complete"})]
+
+    if event_type == "pipeline_failed":
+        payload = {"project_id": project_id, "phase": "error", "reason": data.get("reason")}
+        return [("phase_changed", payload)]
 
     if event_type == "hitl_interrupt":
         phase = "review_design" if node == "human_review_design" else "review_code"
@@ -470,6 +565,18 @@ async def _persist_pipeline_event_inner(
         return
     if event_type == "pipeline_complete":
         await project_repo.set_status(project_id, ProjectStatus.completed)
+        return
+    if event_type == "pipeline_failed":
+        await project_repo.set_status(project_id, ProjectStatus.failed)
+        # Kept as a report without a flight, so a reloaded page can still say why.
+        await MonitorReportRepository(db).create_from_schema(
+            MonitorReportCreate(
+                project_id=project_id,
+                analysis_type=AnalysisType.failure,
+                findings={"failure_reason": (event.get("data") or {}).get("reason")},
+                severity=Severity.critical,
+            )
+        )
         return
     if event_type != "node_complete":
         return
@@ -680,11 +787,15 @@ async def _persist_monitor_report(
     data: dict[str, Any],
 ) -> None:
     report_repo = MonitorReportRepository(db)
-    simulation = await _simulation_for_event(db, project_id, data)
-    if simulation is None:
-        return
-
     report = dict(data.get("monitor_report") or {})
+    simulation_id = None
+    # A blocked run has no simulation row, but its reason must survive a reload.
+    if report.get("flight_validation_status") != "blocked":
+        simulation = await _simulation_for_event(db, project_id, data)
+        if simulation is None:
+            return
+        simulation_id = simulation.id
+
     recommendations = [
         {"text": str(item)}
         for item in (data.get("recommendations") or report.get("recommendations") or [])
@@ -701,7 +812,7 @@ async def _persist_monitor_report(
     await report_repo.create_from_schema(
         MonitorReportCreate(
             project_id=project_id,
-            simulation_id=simulation.id,
+            simulation_id=simulation_id,
             analysis_type=AnalysisType.performance,
             findings=report,
             recommendations=recommendations,

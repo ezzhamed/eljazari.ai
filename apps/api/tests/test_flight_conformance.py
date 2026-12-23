@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from pipelines.flight_conformance import (
@@ -105,6 +107,59 @@ def test_one_sample_more_than_a_metre_off_the_path_fails():
     assert "1.20 m from the commanded path" in _reasons(
         points, mission_code(SQUARE, altitude_m=15.0)
     )
+
+
+def test_a_path_cut_short_fails_although_every_sample_is_on_it():
+    # One leg out and back to the start: always on the path, two corners never seen.
+    short = flown_mission([(20.0, 0.0), (0.0, 0.0)], altitude_m=15.0)
+    result = assess_flight_conformance(short, mission_code(SQUARE, altitude_m=15.0))
+    assert result["metrics"]["horizontal_error_max_m"] < 0.01
+    assert result["metrics"]["waypoints_reached"] == 1
+    assert "Waypoint 2 of 4 was not reached in order" in " ".join(result["reasons"])
+
+
+@pytest.mark.parametrize(("mission_ends_m", "reached"), [(1.0, 4), (6.0, 3)])
+def test_the_last_waypoint_may_be_reached_as_the_mode_changes(mission_ends_m, reached):
+    """PX4 leaves MISSION mode on reaching it; a correct flight failed by 4 cm."""
+    points = [dict(p) for p in flown_mission(SQUARE, altitude_m=15.0)]
+    mission = [i for i, p in enumerate(points) if p["flight_mode"] == "MISSION"]
+    north, east = SQUARE[3]
+
+    def distance(i):
+        return math.dist((points[i]["north_m"], points[i]["east_m"]), (north, east))
+
+    # The mode changes at the first sample inside this distance on the last leg.
+    outside = max(i for i in mission if distance(i) > mission_ends_m)
+    for i in mission:
+        if i > outside:
+            points[i]["flight_mode"] = "RETURN_TO_LAUNCH"
+    result = assess_flight_conformance(points, mission_code(SQUARE, altitude_m=15.0))
+    assert result["metrics"]["waypoints_reached"] == reached, result["reasons"]
+
+
+def test_corners_flown_in_another_order_fail():
+    backwards = flown_mission([SQUARE[2], SQUARE[1], SQUARE[0], SQUARE[3]], altitude_m=15.0)
+    assert "was not reached in order" in _reasons(backwards, mission_code(SQUARE, altitude_m=15.0))
+
+
+def test_every_lap_counts():
+    code = mission_code(SQUARE * 2, altitude_m=15.0)
+    twice = assess_flight_conformance(flown_mission(SQUARE * 2, altitude_m=15.0), code)
+    assert twice["passed"], twice["reasons"]
+    assert twice["metrics"]["waypoints_reached"] == 8
+    assert "Waypoint 5 of 8" in _reasons(flown_mission(SQUARE, altitude_m=15.0), code)
+
+
+def test_a_waypoint_passed_between_two_samples_was_reached():
+    points = flown_mission(SQUARE, altitude_m=15.0)
+    corner = [
+        i
+        for i, p in enumerate(points)
+        if p["flight_mode"] == "MISSION" and abs(p["north_m"] - 20) < 0.4 and p["east_m"] < 0.4
+    ]
+    kept = [p for i, p in enumerate(points) if i not in corner[:-1]]
+    result = assess_flight_conformance(kept, mission_code(SQUARE, altitude_m=15.0))
+    assert result["metrics"]["waypoints_reached"] == 4
 
 
 def test_altitude_off_the_command_fails():

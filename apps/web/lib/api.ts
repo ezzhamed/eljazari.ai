@@ -72,6 +72,8 @@ export interface PerformanceReportResponse {
   metrics:         Record<string, unknown>
   recommendations: string[]
   validation?:     FlightValidation | null
+  /** Why the latest run stopped before a flight, when it did. */
+  failure?:        string | null
 }
 
 export interface FlightLogsResponse {
@@ -84,6 +86,45 @@ export interface TokenResponse {
   access_token: string
   token_type:   string
   user_id:      string
+}
+
+// ── Language models ───────────────────────────────────────────────────────────
+
+export type LLMProviderId = 'ollama' | 'anthropic' | 'openai' | 'gemini' | 'openrouter' | 'custom'
+export type LLMRole = 'design' | 'code' | 'eval'
+export type LLMModels = Partial<Record<LLMRole, string>>
+
+export interface LLMProvider {
+  id:             LLMProviderId
+  label:          string
+  /** Runs on the server itself; nothing leaves it. */
+  local:          boolean
+  needs_key:      boolean
+  keys_url:       string
+  default_models: LLMModels
+  models:         LLMModels
+  key_source:     'own' | 'server' | 'none'
+  /** Keys are write-only: this is all the API ever returns of one. */
+  key_last4:      string | null
+}
+
+export interface LLMSettings {
+  active_provider:    LLMProviderId
+  active_models:      LLMModels
+  /** "environment": the server's own configuration; "user": chosen here. */
+  source:             'environment' | 'user'
+  ready:              boolean
+  custom_base_url:    string
+  custom_url_allowed: boolean
+  providers:          LLMProvider[]
+}
+
+/** Values being typed; what is left out falls back to what is saved. */
+export interface LLMProbe {
+  provider:  LLMProviderId
+  api_key?:  string
+  base_url?: string
+  model?:    string
 }
 
 // ── Auth helpers ──────────────────────────────────────────────────────────────
@@ -170,7 +211,14 @@ export function _resetAuthProbe(): void {
   devTokenEndpointUnavailable = false
 }
 
-async function issueAnonymousToken(): Promise<string | null> {
+// History and the restored mission can load concurrently on first paint.
+// They must never mint two different identities for the same browser.
+let issuing: Promise<string | null> | undefined
+export function issueAnonymousToken(): Promise<string | null> {
+  return issuing ??= mintToken().finally(() => { issuing = undefined })
+}
+
+async function mintToken(): Promise<string | null> {
   if (devTokenEndpointUnavailable) return null
   try {
     // Ask for the id this browser already used, so a re-mint returns to the
@@ -238,7 +286,7 @@ async function fetchOrExplain(url: string, init: RequestInit): Promise<Response>
       throw new ApiError(
         0,
         `Cannot reach the backend at ${BASE}. Make sure the API server is running ` +
-          '(run.cmd, or `uvicorn main:socket_app --port 8010` in apps/api).',
+          '(run.cmd, or start uvicorn on the configured port in apps/api).',
         err,
       )
     }
@@ -291,10 +339,13 @@ async function fetchAPI<T>(
   if (!res.ok) {
     let body: unknown
     try { body = await res.json() } catch { body = await res.text() }
-    const detail =
-      typeof body === 'object' && body !== null && 'detail' in body
-        ? String((body as Record<string, unknown>).detail)
-        : String(body)
+    const raw = typeof body === 'object' && body !== null && 'detail' in body
+      ? (body as Record<string, unknown>).detail
+      : body
+    // A validation error's detail is a list of {loc, msg}.
+    const detail = Array.isArray(raw)
+      ? raw.map((e) => (e as { msg?: string })?.msg ?? String(e)).join('; ')
+      : String(raw)
     throw new ApiError(res.status, `[${res.status}] ${detail}`, body)
   }
 
@@ -423,6 +474,29 @@ export const api = {
 
   downloadReport: (projectId: string) =>
     downloadBlob(`/api/projects/${projectId}/files/report`),
+
+
+  // ── Language models ─────────────────────────────────────────────────────────
+
+  getLLMSettings: () => fetchAPI<LLMSettings>('/api/llm/settings'),
+
+  /** `provider: null` returns to the server's configuration. */
+  saveLLMSettings: (settings: {
+    provider: LLMProviderId | null
+    models?: LLMModels
+    api_key?: string
+    base_url?: string
+  }) =>
+    fetchAPI<LLMSettings>('/api/llm/settings', { method: 'PUT', body: JSON.stringify(settings) }),
+
+  deleteLLMKey: (provider: LLMProviderId) =>
+    fetchAPI<LLMSettings>(`/api/llm/keys/${provider}`, { method: 'DELETE' }),
+
+  listLLMModels: (probe: LLMProbe) =>
+    fetchAPI<{ models: string[] }>('/api/llm/models', { method: 'POST', body: JSON.stringify(probe) }),
+
+  testLLM: (probe: LLMProbe) =>
+    fetchAPI<{ ok: boolean; model: string; message: string }>('/api/llm/test', { method: 'POST', body: JSON.stringify(probe) }),
 
 
   // ── Legacy aliases (keep existing callers working) ───────────────────────────

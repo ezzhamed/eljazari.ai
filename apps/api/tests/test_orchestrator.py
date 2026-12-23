@@ -410,6 +410,21 @@ class TestSafetyCheckNode:
 
 class TestRunSimulationNode:
     @pytest.mark.asyncio
+    async def test_a_missing_simulator_does_not_rewrite_the_mission(self):
+        from graph.edges import route_after_run_simulation
+        from graph.nodes import run_simulation
+        from utils.sitl_runtime import SimulatorUnavailableError
+
+        state = _state(generated_code="x = 1", approved_code_sha256=_code_sha256("x = 1"))
+        with patch(
+            "agents.test_agent.SimulationTestAgent", side_effect=SimulatorUnavailableError("no WSL")
+        ):
+            result = await run_simulation(state)
+        assert result["simulation_status"] == "blocked"
+        assert "no PX4/Gazebo simulator" in result["simulation_block_reason"]
+        assert route_after_run_simulation({**state, **result}) == "generate_monitor_report"
+
+    @pytest.mark.asyncio
     async def test_no_code_returns_failed(self):
         from graph.nodes import run_simulation
 
@@ -843,6 +858,42 @@ class TestOrchestrator:
         assert events[0]["event"] == "pipeline_started"
         assert events[-1]["event"] == "pipeline_complete"
 
+    @pytest.mark.parametrize(
+        ("values", "event", "reason"),
+        [
+            ({"errors": ["Component selection failed: no parts"]}, "pipeline_failed", "no parts"),
+            (
+                {"generated_code": "x = 1", "safety_passed": False, "errors": []},
+                "pipeline_failed",
+                "safety check",
+            ),
+            # An error the run recovered from does not make a reported flight a failure.
+            (
+                {"errors": ["first attempt"], "monitor_report": {"score": 80}},
+                "pipeline_complete",
+                None,
+            ),
+            ({}, "pipeline_complete", None),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_run_that_gave_up_is_not_reported_complete(self, values, event, reason):
+        from agents.orchestrator import Orchestrator
+        from services.pipeline_runtime import _ws_messages_from_event
+
+        orch = Orchestrator(use_postgres=False)
+        orch._graph = MagicMock()
+        orch._graph.astream = MagicMock(side_effect=lambda *a, **k: _async_iter([]))
+        orch._graph.aget_state = AsyncMock(return_value=MagicMock(next=[], values=values))
+
+        for stream in (orch.run("test prompt", "proj-001"), orch.resume("proj-001")):
+            last = [ev async for ev in stream][-1]
+            assert last["event"] == event
+            ((name, payload),) = _ws_messages_from_event("proj-001", last)
+            assert name == "phase_changed"
+            assert payload["phase"] == ("error" if reason else "complete")
+            assert reason is None or reason in payload["reason"]
+
     @pytest.mark.asyncio
     async def test_approve_patches_design_state(self):
         from agents.orchestrator import Orchestrator
@@ -875,6 +926,70 @@ class TestOrchestrator:
         patch_data = call_args[0][1]
         assert patch_data["code_status"] == "rejected"
         assert patch_data["code_feedback"] == "altitude too high"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("phase", "regenerate", "proceed"),
+        [
+            ("design", "generate_design", "select_components"),
+            ("code", "generate_code", "run_simulation"),
+        ],
+    )
+    async def test_requested_changes_regenerate_and_wait_for_a_new_approval(
+        self, phase, regenerate, proceed
+    ):
+        """Runs the real graph: a rejection must never carry on as an approval."""
+        from contextlib import ExitStack
+
+        from langgraph.checkpoint.memory import MemorySaver
+
+        from agents.orchestrator import Orchestrator
+        from graph import workflow
+
+        updates = {
+            "parse_prompt": {"current_phase": "parse_prompt"},
+            "generate_design": {"design_status": "generated", "design_tree": {"name": "q"}},
+            "select_components": {"bom_status": "selected"},
+            "convert_to_urdf": {"urdf_path": "q.urdf"},
+            "generate_code": {"code_status": "generated", "generated_code": "print(1)"},
+            "safety_check": {"code_status": "validated", "safety_passed": True},
+            "run_simulation": {"simulation_status": "blocked"},
+            "generate_monitor_report": {"current_phase": "generate_monitor_report"},
+        }
+        ran = []
+
+        def stub(name, update):
+            async def node(state):
+                ran.append((name, state.get(f"{phase}_feedback")))
+                return update
+
+            return patch.object(workflow, name, node)
+
+        with ExitStack() as stack:
+            for name, update in updates.items():
+                stack.enter_context(stub(name, update))
+            graph = workflow._build_graph(MemorySaver())
+        orch = Orchestrator(use_postgres=False)
+        orch._graph, orch._graph_ready = graph, True
+
+        async def drain(stream):
+            return [event async for event in stream][-1]["event"]
+
+        assert await drain(orch.run("a quad", "proj-001")) == "hitl_interrupt"
+        if phase == "code":
+            await orch.approve("proj-001", phase="design")
+            assert await drain(orch.resume("proj-001")) == "hitl_interrupt"
+        ran.clear()
+
+        await orch.reject("proj-001", phase=phase, feedback="fly slower")
+        assert await drain(orch.resume("proj-001")) == "hitl_interrupt"
+        assert ran[0] == (regenerate, "fly slower")
+        assert proceed not in [name for name, _ in ran]
+        assert await orch.is_awaiting_review("proj-001", phase)
+
+        await orch.approve("proj-001", phase=phase)
+        await drain(orch.resume("proj-001"))
+        assert proceed in [name for name, _ in ran]
 
     @pytest.mark.asyncio
     async def test_get_state_returns_dict(self):

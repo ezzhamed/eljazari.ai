@@ -3,7 +3,7 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { queryClient } from '@/lib/hooks/useProject'
-import { getToken, setSession, clearToken, api } from '@/lib/api'
+import { getToken, issueAnonymousToken, clearToken } from '@/lib/api'
 
 // ── Auto-token bootstrap ──────────────────────────────────────────────────────
 
@@ -21,7 +21,7 @@ function TokenBootstrap() {
     const token = getToken()
     if (!token || isTokenExpired(token)) {
       if (token) clearToken()
-      api.issueToken().then(setSession).catch(() => {
+      issueAnonymousToken().catch(() => {
         // Silently fail in dev when API is not running
       })
     }

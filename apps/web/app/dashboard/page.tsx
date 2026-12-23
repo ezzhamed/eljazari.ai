@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Overview — the run at a glance.
+ * Summary — the run at a glance.
  *
  * The model (or its flight path) on the left; the stage list, the figures worth
  * checking, and the safety result on the right. Detail lives on each stage's
@@ -21,7 +21,6 @@ import { RestoringState } from '@/components/app/RestoringState'
 import { StageIndicator } from '@/components/app/StageIndicator'
 import { NAV_ITEMS } from '@/components/app/nav'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { KeyValueList } from '@/components/ui/key-value'
@@ -61,7 +60,7 @@ const GATE = {
   unknown: { label: 'Unknown', tone: 'muted' },
 } as const
 
-export default function OverviewPage() {
+export default function SummaryPage() {
   const phase = useDroneStore((s) => s.currentPhase)
   const userPrompt = useDroneStore((s) => s.userPrompt)
   const design = useDroneStore((s) => s.design)
@@ -97,13 +96,8 @@ export default function OverviewPage() {
         <Card className="mx-auto w-full max-w-lg">
           <EmptyState
             icon={LayoutDashboard}
-            title="No run on the bench"
-            description="Describe a drone and its mission. The agents design it, build its model, write and check its mission code, and fly it in PX4 SITL."
-            action={
-              <Button asChild size="sm" className="gap-1.5">
-                <Link href="/">Start from a prompt <ArrowRight className="h-3.5 w-3.5" /></Link>
-              </Button>
-            }
+            title="No mission yet"
+            description="Describe a drone and its mission in the conversation. The agents design it, build its model, write and check its mission code, and fly it in PX4 SITL."
           />
         </Card>
       </PageBody>
@@ -122,7 +116,7 @@ export default function OverviewPage() {
   return (
     <PageBody>
       <PageHeader
-        title="Overview"
+        title="Summary"
         icon={LayoutDashboard}
         status={<PhaseBadge phase={phase} />}
         description={
@@ -157,7 +151,7 @@ export default function OverviewPage() {
           <CardHeader
             title={view === 'model' ? 'Aircraft model' : 'Flight path'}
             icon={view === 'model' ? Box : Route}
-            description={view === 'model' ? 'Built from the design; drag to rotate' : `${telemetryCount} telemetry samples`}
+            description={view === 'model' ? (design ? 'Built from the design; drag to rotate' : 'Example airframe until the design is ready') : `${telemetryCount} telemetry samples`}
             actions={
               <Segmented<View>
                 label="Canvas view"
@@ -174,7 +168,7 @@ export default function OverviewPage() {
             }
           />
           <div className="relative min-h-0 flex-1">
-            <div className="absolute inset-0">{view === 'model' ? <DroneViewer /> : <FlightPathViewer />}</div>
+            <div className="absolute inset-0">{view === 'model' ? <DroneViewer still /> : <FlightPathViewer />}</div>
           </div>
         </Card>
 

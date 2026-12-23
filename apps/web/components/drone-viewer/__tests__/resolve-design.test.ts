@@ -8,7 +8,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { EMPTY_PARAMS, type DesignParams } from '@/lib/stores/design-params-store'
-import { resolveDesign } from '../resolve-design'
+import { rotorLayout } from '../airframe'
+import { parsePropeller, resolveDesign } from '../resolve-design'
 
 const IN_TO_M = 0.0254
 
@@ -39,7 +40,7 @@ describe('following the agent', () => {
 
     expect(r.armLengthM).toBeCloseTo(0.35)
     expect(r.rotorCount).toBe(4)
-    expect(r.batteryScale).toBeCloseTo(1)
+    expect(r.battery.length).toBeGreaterThan(0)
   })
 })
 
@@ -76,9 +77,8 @@ describe('overrides', () => {
 
 describe('propeller diameter', () => {
   it('reports the diameter it is given, in metres', () => {
-    // Regression: propDiameterM was fed to the mesh as a radius while
-    // SpinningProp sizes its box by full span, so a 10 in prop rendered 5 in
-    // wide and the panel's number disagreed with the model.
+    // Regression: the mesh once took this as a radius, so a 10 in prop
+    // rendered 5 in wide and the panel's number disagreed with the model.
     const r = resolveDesign(agentTree, params({ propDiameterIn: 10 }))
 
     expect(r.propDiameterM).toBeCloseTo(10 * IN_TO_M)
@@ -103,10 +103,14 @@ describe('propeller diameter', () => {
     expect(resolveDesign(tree, params()).propDiameterM).toBeCloseTo(0.381, 3)
   })
 
-  it('parses the compact frontend propeller code', () => {
+  it('reads compact propeller codes the way the API does', () => {
+    // "5045" is a 5 in propeller. It used to be drawn 50 in across.
+    expect(parsePropeller('5045')).toEqual({ diameterIn: 5, pitchIn: 4.5 })
+    expect(parsePropeller('1045')).toEqual({ diameterIn: 10, pitchIn: 4.5 })
+    expect(parsePropeller('1555')).toEqual({ diameterIn: 15, pitchIn: 5.5 })
+    expect(parsePropeller('apc_15x8E')).toEqual({ diameterIn: 15, pitchIn: 8 })
     const tree = { ...agentTree, propulsion: [{ propeller: '5045' }] }
-
-    expect(resolveDesign(tree, params()).propDiameterM / IN_TO_M).toBeCloseTo(50, 0)
+    expect(resolveDesign(tree, params()).propDiameterM).toBeCloseTo(0.127)
   })
 
   it('parses a cross-notation propeller name', () => {
@@ -116,36 +120,44 @@ describe('propeller diameter', () => {
   })
 })
 
-describe('battery scale', () => {
-  it('is 1 at the reference pack', () => {
-    const tree = { ...agentTree, battery: { capacity_mah: 5000 } }
-
-    expect(resolveDesign(tree, params()).batteryScale).toBeCloseTo(1)
+describe('battery pack', () => {
+  it('has the volume its energy needs', () => {
+    // A 4S 5000 mAh pack is close to 138 × 43 × 35 mm.
+    const { battery } = resolveDesign({ battery: { cells: 4, capacity_mah: 5000 } }, params())
+    expect(battery.length).toBeGreaterThan(0.11)
+    expect(battery.length).toBeLessThan(0.15)
+    expect(battery.width).toBeGreaterThan(0.035)
+    expect(battery.width).toBeLessThan(0.05)
   })
 
-  it('grows sub-linearly so a huge pack stays renderable', () => {
-    // Cube root: a 10x pack is ~2.15x longer, not 10x.
-    const r = resolveDesign(agentTree, params({ batteryCapacityMah: 50000 }))
-
-    expect(r.batteryScale).toBeCloseTo(Math.cbrt(10), 2)
-    expect(r.batteryScale).toBeLessThan(3)
-  })
-
-  it('shrinks for a small pack', () => {
-    expect(
-      resolveDesign(agentTree, params({ batteryCapacityMah: 625 })).batteryScale,
-    ).toBeLessThan(1)
+  it('grows with the cube root of capacity, and with cell count', () => {
+    const base = resolveDesign(agentTree, params({ batteryCapacityMah: 2000 })).battery.length
+    expect(resolveDesign(agentTree, params({ batteryCapacityMah: 16000 })).battery.length / base).toBeCloseTo(2)
+    const sixCell = resolveDesign({ ...agentTree, battery: { capacity_mah: 2000, cells: 6 } }, params())
+    expect(sixCell.battery.length).toBeGreaterThan(base)
   })
 })
 
-describe('arm scale', () => {
-  it('is 1 at the 350 mm reference airframe', () => {
-    const tree = { frame: { arm_length_mm: 350 } }
-
-    expect(resolveDesign(tree, params()).armScale).toBeCloseTo(1)
+describe('propeller clearance', () => {
+  it('is the gap between neighbouring discs', () => {
+    // 360 mm arms put quad motors 509 mm apart; 10 in propellers are 254 mm.
+    expect(resolveDesign(agentTree, params()).propClearanceM).toBeCloseTo(0.255, 3)
   })
 
-  it('scales linearly with arm length', () => {
-    expect(resolveDesign(agentTree, params({ armLengthMm: 700 })).armScale).toBeCloseTo(2)
+  it('goes negative when the discs overlap', () => {
+    expect(resolveDesign(agentTree, params({ armLengthMm: 150 })).propClearanceM).toBeLessThan(0)
+  })
+})
+
+describe('rotor layout', () => {
+  it.each([4, 6, 8])('spaces %i motors evenly, none straight ahead, neighbours counter-rotating', (n) => {
+    const rotors = rotorLayout(n, 0.5)
+    rotors.forEach((rotor, i) => {
+      const next = rotors[(i + 1) % n]
+      expect(Math.hypot(rotor.x, rotor.z)).toBeCloseTo(0.5)
+      expect(Math.hypot(next.x - rotor.x, next.z - rotor.z)).toBeCloseTo(2 * 0.5 * Math.sin(Math.PI / n))
+      expect(rotor.spin).toBe(-next.spin)
+      expect(Math.abs(rotor.x)).toBeGreaterThan(0.01)
+    })
   })
 })

@@ -74,6 +74,16 @@ services:
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: redis://redis:6379/1
       CELERY_RESULT_BACKEND: redis://redis:6379/2
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      LLM_DESIGN_MODEL: ${LLM_DESIGN_MODEL:-}
+      LLM_CODE_MODEL: ${LLM_CODE_MODEL:-}
+      LLM_EVAL_MODEL: ${LLM_EVAL_MODEL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      LLM_CUSTOM_BASE_URL: ${LLM_CUSTOM_BASE_URL:-}
+      LLM_CUSTOM_API_KEY: ${LLM_CUSTOM_API_KEY:-}
       OLLAMA_BASE_URL: http://ollama:11434
       DEBUG: 'true'
       ENABLE_API_DOCS: 'true'
@@ -130,6 +140,7 @@ services:
       OLLAMA_BASE_URL: http://ollama:11434
       DEBUG: 'true'
       ALLOW_ANONYMOUS_AUTH: 'true'
+      API_SECRET_KEY: dev-secret-key-not-for-production
       AIRCRAFTVERSE_PATH: /app/data/aircraftverse/designs.json
       AIRCRAFTVERSE_REQUIRE_REAL: 'false'
       STORAGE_PATH: /app/data/storage

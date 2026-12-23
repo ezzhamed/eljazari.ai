@@ -60,13 +60,15 @@ def _tagged(model: str) -> str:
 
 def wanted_models(settings) -> list[str]:
     """The models the pipeline calls, including the fallback embedder, once each."""
-    names = [
-        settings.ollama_design_model,
-        settings.ollama_default_model,
-        settings.ollama_code_model,
-        settings.ollama_eval_model,
-        settings.ollama_embed_model,
-    ]
+    names = [settings.ollama_embed_model]
+    if getattr(settings, "llm_provider", "ollama") == "ollama":
+        names = [
+            settings.ollama_design_model,
+            settings.ollama_default_model,
+            settings.ollama_code_model,
+            settings.ollama_eval_model,
+            *names,
+        ]
     return list(dict.fromkeys(_tagged(n) for n in names if n))
 
 

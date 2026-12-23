@@ -9,13 +9,14 @@ closes both with deterministic checks on the parsed request:
   exceeds a configured limit is infeasible and ends the run, instead of reaching
   code generation where the violation would be retried away.
 * :func:`conformance_reasons` runs in the acceptance gate: the flown aircraft and
-  mission must match the requested topology, payload, total mass and altitude.
+  mission must match the requested topology, payload, total mass, altitude, hover
+  time and destination.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from utils.mission_parser import MissionSpec, parse_mission_spec
@@ -23,6 +24,16 @@ from utils.mission_parser import MissionSpec, parse_mission_spec
 # Flown altitude may differ from the request by this much (m, or fraction of it).
 ALTITUDE_ABS_TOLERANCE_M = 1.0
 ALTITUDE_REL_TOLERANCE = 0.10
+# A hover is a stay within this distance and height of one point; PX4 starts its
+# timer on arrival, so up to a second of it is spent settling.
+HOVER_RADIUS_M = 1.0
+HOVER_ALTITUDE_BAND_M = 0.5
+HOVER_MARGIN_S = 1.0
+# How far a mission that only hovers may drift from the takeoff point.
+HOVER_IN_PLACE_M = 3.0
+# How close to a named destination the vehicle must come (m, or fraction of the way).
+DESTINATION_ABS_TOLERANCE_M = 2.0
+DESTINATION_REL_TOLERANCE = 0.05
 # Grams of rounding allowed between requested and modelled masses.
 MASS_TOLERANCE_G = 0.5
 
@@ -37,6 +48,8 @@ def requested_requirements(spec: MissionSpec) -> dict[str, Any]:
         "altitude_m": spec.altitude_m,
         "endurance_min": spec.duration_min,
         "hover_s": spec.hover_duration_s,
+        "stationary": spec.stationary,
+        "destination_ne_m": list(spec.destination_ne_m) if spec.destination_ne_m else None,
         "square_size_m": spec.square_size_m,
         "unresolved": list(spec.unresolved),
     }
@@ -68,6 +81,13 @@ def request_limit_violations(
                 f"a {spec.square_size_m:g} m square reaches {reach:.0f} m from home, beyond the "
                 f"{max_geofence_radius_m:g} m geofence"
             )
+    if spec.destination_ne_m is not None:
+        reach = math.hypot(*spec.destination_ne_m)
+        if reach > max_geofence_radius_m:
+            reasons.append(
+                f"the destination is {reach:.0f} m from home, beyond the "
+                f"{max_geofence_radius_m:g} m geofence"
+            )
     for item in spec.unresolved:
         if item.startswith("conflicting"):
             reasons.append(f"the request states {item}; state one value")
@@ -86,6 +106,44 @@ def _flown_max_altitude_m(state: Mapping[str, Any]) -> float | None:
         and math.isfinite(p["alt_m"])
     ]
     return max(altitudes) if altitudes else None
+
+
+def _track(state: Mapping[str, Any]) -> list[tuple[float, float, float, float]]:
+    """(time, north, east, altitude) of every sample that has them."""
+    points = state.get("telemetry_data")
+    keys = ("timestamp_s", "north_m", "east_m", "alt_m")
+    return [
+        tuple(p[key] for key in keys)  # type: ignore[misc]
+        for p in (points if isinstance(points, list) else [])
+        if isinstance(p, dict)
+        and all(type(p.get(key)) in (int, float) and math.isfinite(p[key]) for key in keys)
+    ]
+
+
+def _longest_hover_s(
+    track: list[tuple[float, float, float, float]],
+    enough_s: float,
+    near: Callable[[float, float], bool],
+) -> float:
+    """Longest airborne stay at one place that ``near`` accepts, in seconds.
+
+    Stops looking once a stay of ``enough_s`` is found.
+    """
+    best = 0.0
+    for i, (t0, n0, e0, a0) in enumerate(track):
+        if a0 < 1.0 or not near(n0, e0):
+            continue
+        for t, n, e, a in track[i + 1 :]:
+            if (
+                math.hypot(n - n0, e - e0) > HOVER_RADIUS_M
+                or abs(a - a0) > HOVER_ALTITUDE_BAND_M
+                or not near(n, e)
+            ):
+                break
+            best = max(best, t - t0)
+        if best >= enough_s:
+            break
+    return best
 
 
 def conformance_reasons(
@@ -137,6 +195,45 @@ def conformance_reasons(
                 f"(±{tolerance:.1f} m)"
             )
 
+    track = _track(state)
+    closest = hovered = None
+
+    def near_destination(north: float, east: float) -> bool:
+        return True
+
+    if spec.destination_ne_m is not None and track:
+        target = spec.destination_ne_m
+        tolerance = max(
+            DESTINATION_ABS_TOLERANCE_M, DESTINATION_REL_TOLERANCE * math.hypot(*target)
+        )
+        closest = min(math.dist((n, e), target) for _, n, e, _ in track)
+        if closest > tolerance:
+            reasons.append(
+                f"The request names a point {target[0]:g} m north and {target[1]:g} m east of "
+                f"home; the vehicle came no closer than {closest:.1f} m (limit {tolerance:.1f} m)"
+            )
+
+        # «Fly there and hover»: a stay over home does not count.
+        def near_destination(north: float, east: float) -> bool:
+            return math.dist((north, east), target) <= tolerance
+
+    if spec.stationary and track:
+        wandered = max(math.hypot(n, e) for _, n, e, _ in track)
+        if wandered > HOVER_IN_PLACE_M:
+            reasons.append(
+                f"The request is a hover above the takeoff point; the vehicle flew "
+                f"{wandered:.1f} m away"
+            )
+
+    if spec.hover_duration_s is not None and track:
+        enough = spec.hover_duration_s - HOVER_MARGIN_S
+        hovered = _longest_hover_s(track, enough, near_destination)
+        if hovered < enough:
+            reasons.append(
+                f"Hovered {hovered:.1f} s in one place; the request asked for "
+                f"{spec.hover_duration_s:g} s"
+            )
+
     record = {
         "requested": requested,
         "flown": {
@@ -148,6 +245,8 @@ def conformance_reasons(
                 else None
             ),
             "max_altitude_m": round(flown_altitude, 2) if flown_altitude is not None else None,
+            "hover_s": round(hovered, 1) if hovered is not None else None,
+            "closest_to_destination_m": round(closest, 2) if closest is not None else None,
         },
     }
     return reasons, retryable, record

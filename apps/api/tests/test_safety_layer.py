@@ -435,6 +435,21 @@ class TestComplianceChecker:
         assert not report.passed
         assert any(v.rule_id == "CR001" for v in report.violations)
 
+    @pytest.mark.parametrize(
+        ("body", "flagged"),
+        [
+            ("if done():\n            return", False),
+            ("if late():\n            raise TimeoutError", False),
+            ("try:\n            step()\n        except ValueError:\n            break", False),
+            ("for x in y:\n            break", True),  # ends the inner loop only
+            ("def inner():\n            return 1", True),
+            ("step()", True),
+        ],
+    )
+    def test_only_loops_without_an_exit_are_flagged(self, body, flagged):
+        report = self._checker().check(f"def f():\n    while True:\n        {body}\n")
+        assert any(v.rule_id == "CR001" for v in report.violations) is flagged
+
     def test_direct_motor_command_flagged(self):
         report = self._checker().check("set_motor_speed(100)\n")
         assert any(v.rule_id == "CR002" for v in report.violations)
@@ -767,3 +782,27 @@ class TestSafetyLayerShim:
         report = self._layer().analyze(UNSAFE_CODE_CRITICAL)
         assert not report.passed
         assert report.risk_level == "critical"
+
+
+@pytest.mark.asyncio
+async def test_issue_lines_point_into_the_code_under_review():
+    from agents.safety_layer import SafeLLMSupervisionLayer
+
+    code = "import time\n\n\ndef hold():\n    while True:\n        time.sleep(1)\n"
+    report = await SafeLLMSupervisionLayer().full_safety_check(code)
+    issue = next(i for i in report.all_issues if i.rule_id == "CR001")
+    assert report.final_code.splitlines()[issue.line_number - 1].strip() == "while True:"
+
+
+@pytest.mark.asyncio
+async def test_the_mission_template_is_not_called_an_infinite_loop():
+    from agents.safety_layer import SafeLLMSupervisionLayer
+    from pipelines.mavsdk_templates import render_real_mavsdk_mission
+    from pipelines.mission_builder import MissionPlanSpec, Waypoint
+    from utils.coordinates import LLA
+
+    plan = MissionPlanSpec(
+        home=LLA(47.4, 8.5, 480.0), waypoints=[Waypoint(name="A", north_m=5.0, alt_m=5.0)]
+    )
+    report = await SafeLLMSupervisionLayer().full_safety_check(render_real_mavsdk_mission(plan))
+    assert not [i for i in report.all_issues if i.rule_id == "CR001"]

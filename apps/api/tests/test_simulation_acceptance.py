@@ -301,6 +301,7 @@ def test_validation_summary_names_the_aircraft_and_the_verdict():
         "model_instance": None,
         "validation_scope": None,
         "simulated_total_mass_kg": None,
+        "hover_endurance_min": None,
         "identity_attested": False,
     }
     rejected = summarize_validation(

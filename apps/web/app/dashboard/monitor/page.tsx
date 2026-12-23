@@ -141,7 +141,10 @@ export default function MonitorPage() {
     )
   }
 
-  const m = (report.metrics ?? {}) as unknown as ReportMetrics
+  // The report counts no violations and full compliance when nothing flew, which
+  // would draw a perfect safety score for a flight that never took off.
+  const flew = report.validation?.status !== 'blocked'
+  const m = (flew ? report.metrics ?? {} : {}) as unknown as ReportMetrics
   const successRate = metric(m, 'mission_success_rate')
   const iterations = metric(m, 'code_iterations_needed')
   const duration = metric(m, 'avg_flight_duration_s')

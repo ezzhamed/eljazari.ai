@@ -74,7 +74,7 @@ if sys.platform == "win32":
 
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://drone:drone@127.0.0.1:5432/droneprompt")
 
-from config.settings import settings
+from services.llm_config import current_llm_config
 from utils.sitl_runtime import resolve_sitl_runtime
 
 
@@ -161,10 +161,8 @@ class ExperimentLogger:
             "project_id": self.project_id,
             "total_duration_s": round(time.time() - self.start_time, 2),
             "timestamp": datetime.now().isoformat(),
-            "ollama_models": {
-                "design": settings.ollama_design_model,
-                "code": settings.ollama_code_model,
-                "eval": settings.ollama_eval_model,
+            "models": {
+                role: current_llm_config().describe(role) for role in ("design", "code", "eval")
             },
             "stages": self.stages,
         }
@@ -178,13 +176,15 @@ async def run_experiment():
     print("\n" + "█" * 60)
     print("█  eljazari.ai — Full End-to-End Experiment")
     print("█  Prompt → Design → Code → Simulation → Report")
-    print(f"█  Using Ollama LLMs: {settings.ollama_design_model}, {settings.ollama_code_model}")
+    print(
+        f"█  Using {current_llm_config().describe('design')}, {current_llm_config().describe('code')}"
+    )
     print("█" * 60)
     print(f"\n📝 Prompt: {EXPERIMENT_PROMPT}")
     print(f"🔑 Project ID: {logger.project_id}")
 
     # ── Stage 0: Verify Ollama ──────────────────────────────────
-    logger.begin_stage("ollama_check", "Verify Ollama is running and models are available")
+    logger.begin_stage("llm_check", "Verify the language model provider answers")
     try:
         from services.llm_service import LLMService
 
@@ -195,12 +195,12 @@ async def run_experiment():
             {
                 "healthy": healthy,
                 "models": models,
-                "base_url": settings.ollama_base_url,
+                "base_url": current_llm_config().base_url,
             }
         )
     except Exception as e:
         logger.fail_stage(str(e))
-        print("⚠️  Ollama not available — experiment cannot continue")
+        print("⚠️  Language model not available — experiment cannot continue")
         return logger.to_dict()
 
     # ── Stage 1: Parse Prompt ───────────────────────────────────
@@ -217,10 +217,10 @@ async def run_experiment():
     except Exception as e:
         logger.fail_stage(str(e))
 
-    # ── Stage 2: Generate Design (Ollama LLM) ───────────────────
+    # ── Stage 2: Generate Design (LLM) ───────────────────
     logger.begin_stage(
         "generate_design",
-        f"Generate drone design tree using Ollama ({settings.ollama_design_model})",
+        f"Generate drone design tree with {current_llm_config().describe('design')}",
     )
     try:
         from graph.nodes import generate_design
@@ -282,10 +282,10 @@ async def run_experiment():
     except Exception as e:
         logger.fail_stage(str(e))
 
-    # ── Stage 5: Generate Code (Ollama LLM) ─────────────────────
+    # ── Stage 5: Generate Code (LLM) ─────────────────────
     logger.begin_stage(
         "generate_code",
-        f"Generate PX4/MAVSDK mission code using Ollama ({settings.ollama_code_model})",
+        f"Generate PX4/MAVSDK mission code with {current_llm_config().describe('code')}",
     )
     try:
         from graph.nodes import generate_code
@@ -429,10 +429,10 @@ async def run_experiment():
     except Exception as e:
         logger.fail_stage(str(e))
 
-    # ── Stage 9: Evaluate Simulation (Ollama LLM) ──────────────
+    # ── Stage 9: Evaluate Simulation (LLM) ──────────────
     logger.begin_stage(
         "evaluate_simulation",
-        f"LLM evaluation of mission results using Ollama ({settings.ollama_eval_model})",
+        f"LLM evaluation of mission results with {current_llm_config().describe('eval')}",
     )
     try:
         if state.get("simulation_status") != "complete":
@@ -1017,11 +1017,11 @@ def generate_html_report(data: dict, state: dict, output_path: Path):
                 <div class="value success">{sum(1 for s in data["stages"] if s["status"] == "success")}</div>
             </div>
             <div class="meta-card">
-                <div class="label">🤖 Ollama Models</div>
+                <div class="label">🤖 Models</div>
                 <div class="value" style="font-size:0.9rem">
-                    <span class="llm-badge">🧠 {data["ollama_models"]["design"]}</span>
-                    <span class="llm-badge">💻 {data["ollama_models"]["code"]}</span>
-                    <span class="llm-badge">📊 {data["ollama_models"]["eval"]}</span>
+                    <span class="llm-badge">🧠 {data["models"]["design"]}</span>
+                    <span class="llm-badge">💻 {data["models"]["code"]}</span>
+                    <span class="llm-badge">📊 {data["models"]["eval"]}</span>
                 </div>
             </div>
         </div>

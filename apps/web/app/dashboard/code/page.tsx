@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic'
 import { Code2, FileCode2, Gauge, ShieldCheck } from 'lucide-react'
-import { ReviewCard } from '@/components/app/AgentPanel'
+import { ReviewCard } from '@/components/app/ReviewCard'
 import { RestoringState } from '@/components/app/RestoringState'
 import { Badge, type BadgeTone } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'

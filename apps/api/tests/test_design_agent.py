@@ -195,6 +195,12 @@ class TestPerformanceCalculator:
     def test_parse_prop_size_5inch(self, calculator):
         assert calculator._parse_prop_size("5045") == 5.0
 
+    def test_parse_prop_size_of_a_code_with_a_pitch(self, calculator):
+        """It was read as 9450 inches."""
+        assert calculator._parse_prop_size("9450x5.0") == 9.4
+        assert calculator._parse_prop_size("950") == 9.5
+        assert calculator._parse_prop_size("10x4.5") == 10.0
+
     def test_parse_prop_size_15inch(self, calculator):
         assert calculator._parse_prop_size("1555") == 15.0
 
@@ -303,7 +309,7 @@ class TestDesignAgentParsing:
 
     @pytest.fixture
     def agent(self):
-        with patch("agents.design_agent.OllamaLLM"), patch("agents.design_agent.OllamaEmbeddings"):
+        with patch("agents.design_agent.RoleLLM"), patch("agents.design_agent.OllamaEmbeddings"):
             return DesignAgent()
 
     def _quad_json(self) -> str:
@@ -405,7 +411,7 @@ class TestDesignAgentParsing:
 class TestRuleBasedFallback:
     @pytest.fixture
     def agent(self):
-        with patch("agents.design_agent.OllamaLLM"), patch("agents.design_agent.OllamaEmbeddings"):
+        with patch("agents.design_agent.RoleLLM"), patch("agents.design_agent.OllamaEmbeddings"):
             return DesignAgent()
 
     def test_cargo_becomes_hexacopter(self, agent):
@@ -458,7 +464,7 @@ class TestRuleBasedFallback:
 class TestBuildPrompt:
     @pytest.fixture
     def agent(self):
-        with patch("agents.design_agent.OllamaLLM"), patch("agents.design_agent.OllamaEmbeddings"):
+        with patch("agents.design_agent.RoleLLM"), patch("agents.design_agent.OllamaEmbeddings"):
             return DesignAgent()
 
     def test_prompt_contains_user_request(self, agent):
@@ -511,7 +517,7 @@ class TestDesignAgentRun:
     @pytest.fixture
     def agent(self):
         with (
-            patch("agents.design_agent.OllamaLLM") as MockLLM,
+            patch("agents.design_agent.RoleLLM") as MockLLM,
             patch("agents.design_agent.OllamaEmbeddings"),
         ):
             instance = MockLLM.return_value
@@ -545,7 +551,7 @@ class TestDesignAgentRun:
     @pytest.mark.asyncio
     async def test_run_llm_failure_uses_fallback(self):
         with (
-            patch("agents.design_agent.OllamaLLM") as MockLLM,
+            patch("agents.design_agent.RoleLLM") as MockLLM,
             patch("agents.design_agent.OllamaEmbeddings"),
         ):
             instance = MockLLM.return_value
@@ -562,7 +568,7 @@ class TestDesignAgentRun:
     @pytest.mark.asyncio
     async def test_run_rag_similar_count(self):
         with (
-            patch("agents.design_agent.OllamaLLM") as MockLLM,
+            patch("agents.design_agent.RoleLLM") as MockLLM,
             patch("agents.design_agent.OllamaEmbeddings"),
         ):
             instance = MockLLM.return_value
@@ -578,7 +584,7 @@ class TestDesignAgentRun:
     @pytest.mark.asyncio
     async def test_run_rag_method_is_rag_llm_when_similar_found(self):
         with (
-            patch("agents.design_agent.OllamaLLM") as MockLLM,
+            patch("agents.design_agent.RoleLLM") as MockLLM,
             patch("agents.design_agent.OllamaEmbeddings"),
         ):
             instance = MockLLM.return_value
@@ -596,7 +602,7 @@ class TestDesignAgentRun:
     @pytest.mark.asyncio
     async def test_run_rag_error_falls_back_gracefully(self):
         with (
-            patch("agents.design_agent.OllamaLLM") as MockLLM,
+            patch("agents.design_agent.RoleLLM") as MockLLM,
             patch("agents.design_agent.OllamaEmbeddings"),
         ):
             instance = MockLLM.return_value
@@ -616,7 +622,7 @@ class TestDesignAgentRun:
     @pytest.mark.asyncio
     async def test_run_raw_context_limited_to_3(self):
         with (
-            patch("agents.design_agent.OllamaLLM") as MockLLM,
+            patch("agents.design_agent.RoleLLM") as MockLLM,
             patch("agents.design_agent.OllamaEmbeddings"),
         ):
             instance = MockLLM.return_value

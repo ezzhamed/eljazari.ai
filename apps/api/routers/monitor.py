@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.session import get_db
 from middleware.auth import AuthUser
+from models.monitor_report import AnalysisType
 from repositories.flight_log import FlightLogRepository
 from repositories.monitor_report import MonitorReportRepository
 from pipelines.simulation_acceptance import summarize_validation
@@ -24,6 +25,8 @@ class PerformanceReportResponse(BaseModel):
     recommendations: list[str]
     # Which aircraft flew and whether the run passed the deterministic gate.
     validation: dict | None = None
+    # Why the latest run stopped before a flight, when it did.
+    failure: str | None = None
 
 
 class FlightLogsResponse(BaseModel):
@@ -67,6 +70,11 @@ async def get_performance_report(
             project_id=str(project.id),
             metrics={},
             recommendations=["Complete a simulation to generate a report"],
+        )
+    if record.analysis_type == AnalysisType.failure:
+        reason = (record.findings or {}).get("failure_reason")
+        return PerformanceReportResponse(
+            project_id=str(project.id), metrics={}, recommendations=[], failure=reason
         )
     overall_score, metrics, recommendations = _normalize_monitor_record(record)
     return PerformanceReportResponse(

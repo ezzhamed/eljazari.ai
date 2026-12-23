@@ -118,6 +118,8 @@ Motor counts in the corpus run from 1 to 16, about 28% of designs are fixed-wing
 
 ### 3. Prepare Ollama models
 
+With a hosted provider you only need the embedding model; see [Language models](#language-models).
+
 Start `ollama serve` in a separate terminal and leave it running. Then, in the terminal with the backend virtual environment active:
 
 ```bash
@@ -245,6 +247,26 @@ TRUSTED_HOSTS=["localhost","127.0.0.1"]
 DATABASE_URL=postgresql+asyncpg://drone:drone@localhost:5432/droneprompt
 OLLAMA_BASE_URL=http://localhost:11434
 ```
+
+### Language models
+
+Ollama is the default and keeps everything on your machine. To use a hosted model instead, either:
+
+- open **Models and API keys** in the app, choose a provider, paste a key and press **Test**. The choice is yours alone and applies from your next run; or
+- set it for the whole server in `.env`:
+
+```bash
+LLM_PROVIDER=anthropic          # ollama | anthropic | openai | gemini | openrouter | custom
+ANTHROPIC_API_KEY=              # or OPENAI_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY
+# Optional; each provider has defaults
+LLM_DESIGN_MODEL=
+LLM_CODE_MODEL=
+LLM_EVAL_MODEL=
+```
+
+`custom` is any server with an OpenAI-compatible API, such as vLLM or LM Studio (`LLM_CUSTOM_BASE_URL`, `LLM_CUSTOM_API_KEY`). In production only the operator can set its address.
+
+With a hosted provider, the mission text, the design and flight results are sent to it, and it may charge for them. Keys saved in the app are encrypted with a key derived from `API_SECRET_KEY`: changing that secret means entering them again. Retrieval embeddings always run locally.
 
 **Variable names.** Project variables use the `ELJAZARI_` prefix. The older `DRONEPROMPT_` spelling still works, and `ELJAZARI_` wins when both are set:
 

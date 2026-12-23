@@ -143,6 +143,19 @@ class TestMotorXyTable:
         t = _motor_xy_table("octocopter", 0.35)
         assert len(t) == 8
 
+    @pytest.mark.parametrize(
+        "topology,n", [("quadcopter", 4), ("hexacopter", 6), ("octocopter", 8)]
+    )
+    def test_flat_multirotors_are_regular_polygons(self, topology, n):
+        """Equal arms and equal gaps, or the design's propeller-clearance check
+        would pass a frame whose exported model has touching discs."""
+        points = sorted(_motor_xy_table(topology, 0.5).values(), key=lambda p: math.atan2(*p))
+        for i, (x, y) in enumerate(points):
+            assert math.isclose(math.hypot(x, y), 0.5, rel_tol=1e-9)
+            nx, ny = points[(i + 1) % n]
+            gap = math.hypot(nx - x, ny - y)
+            assert math.isclose(gap, 2 * 0.5 * math.sin(math.pi / n), rel_tol=1e-9)
+
     def test_quad_front_left_positive_x_negative_y(self):
         t = _motor_xy_table("quadcopter", 0.25)
         x, y = t["front_left"]

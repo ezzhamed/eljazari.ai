@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import AliasChoices, Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     DotEnvSettingsSource,
@@ -153,6 +153,27 @@ class Settings(BaseSettings):
         default=120.0, ge=0, validation_alias=env_alias("SITL_LOCK_TIMEOUT_S")
     )
 
+    # Language models. `ollama` runs on this machine; the others are called with an
+    # API key, and prompts and designs then leave the machine. A user can choose
+    # another provider and key in the UI (Settings → Models) for their own runs.
+    llm_provider: Literal["ollama", "anthropic", "openai", "gemini", "openrouter", "custom"] = (
+        "ollama"
+    )
+    # Empty = the provider's default for that role (services/llm_config.py).
+    llm_design_model: str = ""
+    llm_code_model: str = ""
+    llm_eval_model: str = ""
+    anthropic_api_key: SecretStr = SecretStr("")
+    openai_api_key: SecretStr = SecretStr("")
+    gemini_api_key: SecretStr = Field(
+        default=SecretStr(""),
+        validation_alias=AliasChoices("GEMINI_API_KEY", "GOOGLE_API_KEY", "gemini_api_key"),
+    )
+    openrouter_api_key: SecretStr = SecretStr("")
+    # Any other server with an OpenAI-compatible /chat/completions: vLLM, LM Studio…
+    llm_custom_base_url: str = ""
+    llm_custom_api_key: SecretStr = SecretStr("")
+
     # Ollama
     ollama_base_url: str = "http://localhost:11434"
     ollama_default_model: str = "qwen2.5:7b"
@@ -300,6 +321,11 @@ class Settings(BaseSettings):
             raise ValueError("aircraftverse_rag_mode must be 'memory' or 'persistent'")
         return normalized
 
+    @field_validator("llm_provider", mode="before")
+    @classmethod
+    def _normalize_llm_provider(cls, value: Any) -> Any:
+        return (value.strip().lower() or "ollama") if isinstance(value, str) else value
+
     @field_validator("sitl_runtime")
     @classmethod
     def _validate_sitl_runtime(cls, value: str) -> str:
@@ -320,6 +346,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_production_guards(self) -> "Settings":
+        if self.llm_provider == "custom" and not (
+            self.llm_custom_base_url.strip() and self.llm_design_model.strip()
+        ):
+            raise ValueError(
+                "LLM_PROVIDER=custom requires LLM_CUSTOM_BASE_URL and LLM_DESIGN_MODEL"
+            )
         if self.is_production and self.checkpoint_backend == "memory":
             raise ValueError("Production cannot use in-memory checkpoints")
         if self.api_workers > 1 and not self.socketio_message_queue.strip():

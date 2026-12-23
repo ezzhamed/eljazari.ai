@@ -170,6 +170,7 @@ def extract_plan_from_legacy_code(code: str) -> ExtractedPlan:
             n = _literal_arg(node, "north_m", position=0) or 0.0
             e = _literal_arg(node, "east_m", position=1) or 0.0
             d = _literal_arg(node, "down_m", position=2) or 0.0
+            hold_s = max(0.0, _literal_arg(node, "hold_s", position=3) or 0.0)
             cur_n += n
             cur_e += e
             wp_idx += 1
@@ -179,6 +180,9 @@ def extract_plan_from_legacy_code(code: str) -> ExtractedPlan:
                     north_m=cur_n,
                     east_m=cur_e,
                     alt_m=max(plan.takeoff_altitude_m - d, 1.0),
+                    # PX4 only stops at a waypoint it is not told to fly through.
+                    is_fly_through=hold_s <= 0,
+                    loiter_time_s=hold_s,
                 )
             )
         elif name == "fly_to":

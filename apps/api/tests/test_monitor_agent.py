@@ -5,7 +5,7 @@ Run: pytest apps/api/tests/test_monitor_agent.py -v
 
 import json
 import pytest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from agents.monitor_models import (
     IssueRecord,
@@ -236,6 +236,32 @@ class TestEvalToolsPath:
         result = _EvalTools.compute_path_metrics(r)
         assert result["total_distance_m"] == 0.0
 
+    @pytest.mark.parametrize(
+        ("track", "waypoints", "low", "high"),
+        [
+            # Up, hover and down again: nothing shorter does the job.
+            ([(0, 0), (0, 10), (0, 10), (0, 0)], [], 0.99, 1.0),
+            # 10 m out and back, as commanded.
+            ([(0, 0), (0, 10), (10, 10), (0, 10), (0, 0)], [10], 0.99, 1.0),
+            # The same, but it overshot to 19 m.
+            ([(0, 0), (0, 10), (19, 10), (0, 10), (0, 0)], [10], 0.65, 0.75),
+        ],
+    )
+    def test_a_flight_that_lands_at_home_is_measured_against_its_route(
+        self, track, waypoints, low, high
+    ):
+        result = _EvalTools.compute_path_metrics(
+            [
+                {
+                    "telemetry": [{"north_m": n, "east_m": 0, "alt_m": alt} for n, alt in track],
+                    "waypoints": [{"north_m": n, "east_m": 0} for n in waypoints],
+                    "mission_description": "fly",
+                }
+            ]
+        )
+        assert result["coverage_pattern_rate"] == 0
+        assert low <= result["path_efficiency"] <= high
+
     def test_square_coverage_loop_is_not_penalized_as_direct_path(self):
         result = _EvalTools.compute_path_metrics(
             [
@@ -344,7 +370,7 @@ class TestEvalToolsCodeQuality:
 
 @pytest.fixture
 def agent():
-    with patch("agents.monitor_agent.OllamaLLM"):
+    with patch("agents.monitor_agent.RoleLLM"):
         a = MonitorAgent()
         a.llm = AsyncMock()
         return a
@@ -467,7 +493,8 @@ class TestRuleBasedFeedback:
         recs, strengths, issues, summary = agent._rule_based_feedback(m, 95.0)
         joined_recs = " ".join(recs).lower()
         assert "shortest-path" not in joined_recs
-        assert "square" in joined_recs or "corner" in joined_recs
+        # A good flight gets no advice that is really a note to the developers.
+        assert "monitor upgrade" not in joined_recs
         assert any("real sitl telemetry" in item.lower() for item in strengths)
         assert issues == []
         assert "coverage/square" in summary
@@ -623,7 +650,9 @@ class TestMonitorAgentRun:
             }
         ]
 
+        agent.llm = MagicMock(ainvoke=AsyncMock(return_value="{}"))
         report = await agent.run(results, "Mission did not start")
+        agent.llm.ainvoke.assert_not_awaited()
 
         assert report.overall_score is None
         assert report.grade == "INDETERMINATE"

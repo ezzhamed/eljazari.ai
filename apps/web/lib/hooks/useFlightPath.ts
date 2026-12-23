@@ -52,7 +52,7 @@ export interface UseFlightPathReturn {
   currentIndex:    number
   /** Drone world position (scaled) */
   dronePosition:   THREE.Vector3
-  /** Drone heading derived from path direction */
+  /** Drone attitude: telemetry when it has one, else the direction of travel */
   droneRotation:   THREE.Euler
   /** True while animation is playing */
   isAnimating:     boolean
@@ -97,7 +97,9 @@ export function useFlightPath(
       new THREE.Vector3(
         p.position?.north_m ?? 0,
         p.position?.alt_m   ?? 0,
-        -(p.position?.east_m ?? 0),   // right-hand → Three.js: flip east to -Z
+        // With north on +x and up on +y, a right-handed scene has east on +z.
+        // It was flipped to −z, which drew every flight as its mirror image.
+        p.position?.east_m ?? 0,
       )
     )
   }, [telemetryStream])
@@ -144,7 +146,7 @@ export function useFlightPath(
         position:          pt,
         realAltitude_m:    rawPoints[i]?.y ?? 0,
         realNorth_m:       rawPoints[i]?.x ?? 0,
-        realEast_m:        -(rawPoints[i]?.z ?? 0),
+        realEast_m:        rawPoints[i]?.z ?? 0,
         distanceFromStart: Math.round(cumDist / Math.max(scale, 0.001)),
         batteryPct:        tel?.battery_pct,
         groundSpeed_ms:    tel?.speed_ms ?? (tel?.velocity ? Math.hypot(tel.velocity.north_ms ?? 0, tel.velocity.east_ms ?? 0) : undefined),
@@ -160,15 +162,30 @@ export function useFlightPath(
     return pt ? pt.clone() : new THREE.Vector3(0, 0.3, 0)
   }, [scaledPoints, currentIndex])
 
+  // Telemetry without attitude arrives as zeros; only then is the heading
+  // guessed from the direction of travel.
+  const hasAttitude = useMemo(
+    () => telemetryStream.some((p) => p.attitude && (p.attitude.yaw_deg || p.attitude.pitch_deg || p.attitude.roll_deg)),
+    [telemetryStream],
+  )
+
   const droneRotation = useMemo<THREE.Euler>(() => {
-    if (scaledPoints.length < 2 || currentIndex === 0) return new THREE.Euler()
-    const prev = scaledPoints[Math.max(0, currentIndex - 1)]
-    const curr = scaledPoints[currentIndex]
-    if (!curr || !prev) return new THREE.Euler()
-    const dir  = new THREE.Vector3().subVectors(curr, prev)
-    const yaw  = Math.atan2(dir.x, dir.z)
-    return new THREE.Euler(0, yaw, 0)
-  }, [scaledPoints, currentIndex])
+    // The model's nose is +z and north is +x: heading north is a quarter turn.
+    const heading = (yawRad: number) => Math.PI / 2 - yawRad
+    if (hasAttitude) {
+      const { yaw_deg = 0, pitch_deg = 0, roll_deg = 0 } = telemetryStream[currentIndex]?.attitude ?? {}
+      const rad = THREE.MathUtils.degToRad
+      return new THREE.Euler(-rad(pitch_deg), heading(rad(yaw_deg)), rad(roll_deg), 'YXZ')
+    }
+    // Hovering or climbing has no direction of travel: keep the last one
+    // instead of snapping the nose around.
+    for (let i = Math.min(currentIndex, rawPoints.length - 1); i > 0; i--) {
+      const north = rawPoints[i].x - rawPoints[i - 1].x
+      const east = rawPoints[i].z - rawPoints[i - 1].z
+      if (Math.hypot(north, east) > 0.05) return new THREE.Euler(0, heading(Math.atan2(east, north)), 0, 'YXZ')
+    }
+    return new THREE.Euler(0, heading(0), 0, 'YXZ')
+  }, [hasAttitude, telemetryStream, rawPoints, currentIndex])
 
   const progress = scaledPoints.length > 1
     ? currentIndex / (scaledPoints.length - 1)

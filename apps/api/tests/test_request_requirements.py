@@ -11,10 +11,15 @@ from pathlib import Path
 
 import pytest
 
+from agents.code_agent import CodeGenerationAgent
+from agents.test_agent import SimulationTestAgent
 from graph.edges import route_after_parse
 from graph.nodes import parse_prompt
+from pipelines.code_post_processor import rewrite_to_real_mavsdk
+from pipelines.flight_conformance import read_commanded_mission
 from pipelines.request_requirements import request_limit_violations
 from pipelines.simulation_acceptance import assess_simulation
+from tests.flight_fixtures import flown_mission, mission_code
 from tests.test_simulation_acceptance import good_state
 from utils.mission_parser import parse_mission_spec
 
@@ -97,6 +102,39 @@ def test_extraction_edge_cases(text, field, expected):
     assert getattr(parse_mission_spec(text), field) == expected
 
 
+@pytest.mark.parametrize(
+    "text,seconds",
+    [
+        # Flown without its hover and accepted: the time was read only after «لمدة».
+        ("تطير إلى نقطة تبعد 25 متراً غرباً على ارتفاع 15 متراً وتحوم هناك 8 ثوانٍ ثم تعود وتهبط", 8),
+        ("تحوم على ارتفاع 10.5 متر ٢٠ ثانية", 20),
+        ("يحوم فوقها عشر ثوانٍ", 10),
+        ("تحوم خمس عشرة ثانية", 15),
+        ("تحوم لثانيتين", 2),
+        ("تحوم لدقيقتين ثم تهبط", 120),
+        ("تحوم لمدة دقيقة", 60),
+        ("تحوم نصف دقيقة", 30),
+        ("تنتظر هناك 5 ثوان", 5),
+        ("fly 30 m north, hover there 10 seconds and return", 10),
+        ("hover at 10.5 m for about 20 seconds", 20),
+        ("hover for ten seconds", 10),
+        ("hover for a minute", 60),
+        ("a 20-second hover at 10 m", 20),
+        ("hold position for 12 s", 12),
+        ("hover at each corner for 5 seconds", 5),
+        # Not the length of a hover.
+        ("hover at 10 m and take a photo every 5 seconds", None),
+        ("hover at 10 m then fly north for 30 seconds", None),
+        ("stay airborne for 20 minutes", None),
+        ("تبقى في الجو لمدة 20 دقيقة", None),
+        ("a drone that can hover with 25 minutes of endurance", None),
+        ("تحوم على ارتفاع 10 أمتار ثم تهبط", None),
+    ],
+)
+def test_hover_time_is_read_however_it_is_written(text, seconds):
+    assert parse_mission_spec(text).hover_duration_s == seconds
+
+
 def test_conflicting_payloads_are_reported_not_guessed():
     spec = parse_mission_spec("carries a 100 g camera and a 200 g sensor")
     assert spec.payload_g is None
@@ -168,16 +206,138 @@ def _generated(prompt: str, *, payload_g: float, topology: str = "quadcopter", *
 
 
 def test_matching_flight_passes_and_records_requested_versus_flown():
-    state = _generated(PROMPTS["en-out-and-back"], payload_g=100, **_flight(12.4))
+    state = _generated(PROMPTS["en-out-and-back"], payload_g=100, **_route([(30, 0), (0, 0)], 12.4))
     verdict = assess_simulation(state)
     assert verdict["passed"], verdict["reasons"]
     assert verdict["requirements"]["requested"]["altitude_m"] == 12
+    assert verdict["requirements"]["flown"].pop("closest_to_destination_m") < 0.5
+    assert verdict["requirements"]["flown"].pop("hover_s") is None
     assert verdict["requirements"]["flown"] == {
         "topology": "quadcopter",
         "payload_g": 100,
         "total_mass_g": 900.0,
         "max_altitude_m": 12.4,
     }
+
+
+def _planned_code(prompt: str, raw_plan: dict) -> str:
+    """The mission file the code agent hands over for this request and model answer."""
+    agent = CodeGenerationAgent.__new__(CodeGenerationAgent)
+    plan = agent._normalize_plan(prompt, {"max_altitude_m": 120.0, "max_speed_ms": 15.0}, raw_plan)
+    return rewrite_to_real_mavsdk(agent._build_code(plan), mission_prompt=prompt)[0]
+
+
+def _route(corners, altitude_m: float = 12.0, hold_s: float = 0.0) -> dict:
+    return {
+        "generated_code": mission_code(corners, altitude_m=altitude_m, hold_s=hold_s),
+        "telemetry_data": flown_mission(corners, altitude_m=altitude_m, hold_s=hold_s),
+    }
+
+
+@pytest.mark.parametrize("corners", [[(0, 30), (0, 0)], [(20, 0), (0, 0)], [(0, 0)]])
+def test_a_flight_to_another_place_fails(corners):
+    """Its own code was flown exactly, and that used to be enough."""
+    state = _generated(PROMPTS["en-out-and-back"], payload_g=100, **_route(corners, hold_s=2.0))
+    verdict = assess_simulation(state)
+    assert verdict["flight_conformance"]["passed"], verdict["flight_conformance"]["reasons"]
+    assert any("30 m north and 0 m east" in r for r in verdict["reasons"])
+    assert verdict["retryable_with_code_change"] is True
+
+
+HOVER_THERE = (
+    "A hexacopter carrying a 1 kg camera. Fly to a point 40 m east at 20 m altitude, "
+    "hover there for 10 seconds, then come back and land."
+)
+
+
+@pytest.mark.parametrize(("hold_s", "passed"), [(10.0, True), (0.0, False), (5.0, False)])
+def test_a_hover_the_request_asked_for_must_be_flown(hold_s, passed):
+    """A mission without the hover was judged only against its own code."""
+    state = _generated(
+        HOVER_THERE,
+        payload_g=1000,
+        topology="hexacopter",
+        **_route([(0, 40), (0, 0)], 20.0, hold_s),
+    )
+    verdict = assess_simulation(state)
+    assert verdict["passed"] is passed, verdict["reasons"]
+    if not passed:
+        assert "the request asked for 10 s" in " ".join(verdict["reasons"])
+
+
+def test_the_code_agent_flies_to_the_named_point_and_hovers_there():
+    """The model's own waypoints are not used for a place the request names."""
+    code = _planned_code(HOVER_THERE, {"waypoints": [{"north_m": 90, "east_m": 0}]})
+    mission = read_commanded_mission(code)
+    assert [(round(w.north_m), round(w.east_m), w.loiter_s) for w in mission.waypoints] == [
+        (0, 40, 10.0),
+        (0, 0, 0.0),
+    ]
+    # Enough time for the flight: the record used to end at 70 s, before PX4 disarmed.
+    assert SimulationTestAgent._mission_timeout_s(code, HOVER_THERE) > 110
+
+
+@pytest.mark.parametrize(
+    ("text", "holds"),
+    [
+        ("Fly a 20 m square at 10 m, hovering for 5 seconds at each corner.", [5, 5, 5, 5]),
+        ("Fly a 20 m square at 10 m, then hover for 5 seconds and land.", [0, 0, 0, 5]),
+        ("Fly a 20 m square at 10 m and land.", [0, 0, 0, 0]),
+    ],
+)
+def test_a_square_hovers_where_the_request_says(text, holds):
+    mission = read_commanded_mission(_planned_code(text, {}))
+    assert [w.loiter_s for w in mission.waypoints] == holds
+
+
+@pytest.mark.parametrize(
+    ("text", "destination", "altitude"),
+    [
+        ("Fly 30 m north at 12 m altitude", (30, 0), 12),
+        ("fly 20 m to the south", (-20, 0), None),
+        (
+            "\u064a\u0637\u064a\u0631 25 \u0645\u062a\u0631 \u0625\u0644\u0649 \u0627\u0644\u063a\u0631\u0628",
+            (0, -25),
+            None,
+        ),
+        ("Fly 30 m north, then 20 m east", None, None),
+        ("Fly 100 m north-east", None, None),
+        ("Hover at 10 m in a 5 m/s north wind", None, 10),
+    ],
+)
+def test_a_named_destination_is_read(text, destination, altitude):
+    spec = parse_mission_spec(text)
+    assert spec.destination_ne_m == destination
+    assert spec.altitude_m == altitude
+
+
+@pytest.mark.parametrize(
+    ("text", "stationary"),
+    [
+        (PROMPTS["ar-octocopter-cinema"], True),
+        ("Hover at 10 m, then land.", True),
+        ("An inspection drone. Hover for 20 seconds and land.", True),
+        ("A mapping drone that can hover at 30 m", False),
+        ("Fly to 10 m north and hover", False),
+        ("A camera drone at 10 m", False),
+    ],
+)
+def test_a_hover_in_place_is_recognised_without_a_time(text, stationary):
+    assert parse_mission_spec(text).stationary is stationary
+
+
+def test_a_hover_without_a_time_does_not_become_a_route():
+    """The model planned a 100 m square for «hover at 10 m, then land»."""
+    prompt = PROMPTS["ar-octocopter-cinema"]
+    square = [{"north_m": 100, "east_m": 0}, {"north_m": 0, "east_m": 100}]
+    agent = CodeGenerationAgent.__new__(CodeGenerationAgent)
+    plan = agent._normalize_plan(prompt, {"max_altitude_m": 120.0}, {"waypoints": square})
+    mission = read_commanded_mission(agent._build_code(plan))
+    assert [(w.north_m, w.east_m, w.loiter_s) for w in mission.waypoints] == [(0, 0, 10)]
+
+    route = _route([(100, 0), (100, 100), (0, 100), (0, 0)], 10.0)
+    verdict = assess_simulation(_generated(prompt, payload_g=2000, topology="octocopter", **route))
+    assert any("hover above the takeoff point" in r for r in verdict["reasons"])
 
 
 def test_wrong_altitude_fails_and_code_may_retry():

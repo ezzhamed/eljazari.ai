@@ -10,13 +10,14 @@ const LABELS: Record<StageStatus, string> = {
   error: 'Failed',
 }
 
-/** Small status mark used in the sidebar and the overview's stage list. */
-export function StageIndicator({ status, className }: { status: StageStatus; className?: string }) {
+/** Small status mark used on the tabs, the address row and the summary's stage list. */
+export function StageIndicator({ status, label, className }: { status: StageStatus; label?: string; className?: string }) {
+  const text = label ? `${label}: ${LABELS[status].toLowerCase()}` : LABELS[status]
   return (
     <span
       role="img"
-      aria-label={LABELS[status]}
-      title={LABELS[status]}
+      aria-label={text}
+      title={text}
       className={cn('flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full', className)}
     >
       {status === 'done' && (

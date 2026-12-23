@@ -1,0 +1,218 @@
+{
+  "en-hover-camera_1.json.gz": {
+    "case_id": "en-hover-camera",
+    "repeat": 1,
+    "project_id": "f54dbe58-ba32-447d-8b3d-6b2d96daed34",
+    "outcome": "accepted",
+    "raw_sha256": "4ca0f29249dbcc62908df8af7a4ac61cb5d2749ff5a19558fbfd73d39c6643db",
+    "raw_bytes": 257734
+  },
+  "en-hover-camera_2.json.gz": {
+    "case_id": "en-hover-camera",
+    "repeat": 2,
+    "project_id": "31e4e870-c7ef-4f61-9927-d61273fcd050",
+    "outcome": "accepted",
+    "raw_sha256": "8b55d6692e522eca51887ec043c9c61f3584ea5ae74595a0193810df91da381d",
+    "raw_bytes": 255531
+  },
+  "en-hover-camera_3.json.gz": {
+    "case_id": "en-hover-camera",
+    "repeat": 3,
+    "project_id": "63688fed-0020-41fb-9f9a-5bd95da295e9",
+    "outcome": "accepted",
+    "raw_sha256": "3b4108949637fc720728175fa0c8d32d8e137df852102c89c9b88aaa429dc64f",
+    "raw_bytes": 259000
+  },
+  "en-square-inspection_1.json.gz": {
+    "case_id": "en-square-inspection",
+    "repeat": 1,
+    "project_id": "05b025b9-4eee-4df9-b212-25ee3c36ea22",
+    "outcome": "accepted",
+    "raw_sha256": "f87a6714ffe6760ab4511887de4bbac89d49e59349d8e7dc5729efc389085c15",
+    "raw_bytes": 358767
+  },
+  "en-square-inspection_2.json.gz": {
+    "case_id": "en-square-inspection",
+    "repeat": 2,
+    "project_id": "67d24de3-5aed-4326-955e-e65977dce823",
+    "outcome": "accepted",
+    "raw_sha256": "83ab5fc9f35603f2d9c1adca353a68f1257d18fc393125da3b171ed07b26520c",
+    "raw_bytes": 363216
+  },
+  "en-square-inspection_3.json.gz": {
+    "case_id": "en-square-inspection",
+    "repeat": 3,
+    "project_id": "255eda61-2406-482b-8ba5-e88250991ce3",
+    "outcome": "accepted",
+    "raw_sha256": "9de55e24972237ab0ece40cda6fa2eb86f43234bd8ee23a651a1749cc10fc051",
+    "raw_bytes": 357952
+  },
+  "en-out-and-back_1.json.gz": {
+    "case_id": "en-out-and-back",
+    "repeat": 1,
+    "project_id": "62ebf06d-49e0-488a-9e96-6101bcec505f",
+    "outcome": "accepted",
+    "raw_sha256": "9af6f142571f93020e75f9bcfe7a7a264e73db618baab695339e71877d1c1307",
+    "raw_bytes": 281184
+  },
+  "en-out-and-back_2.json.gz": {
+    "case_id": "en-out-and-back",
+    "repeat": 2,
+    "project_id": "4ce6e580-d749-41f0-a9fa-e548c79807e7",
+    "outcome": "accepted",
+    "raw_sha256": "25e7c304861b1920681de208ff4a5d438279d76f9008bb40e308d3e4f44b5b7c",
+    "raw_bytes": 280594
+  },
+  "en-out-and-back_3.json.gz": {
+    "case_id": "en-out-and-back",
+    "repeat": 3,
+    "project_id": "2d969664-5685-4ddc-9dea-d6b39a615875",
+    "outcome": "accepted",
+    "raw_sha256": "9f2fae237f36762e4ed03618c8bbf44eb06a21964b2f03b5dcc6e975f79837e8",
+    "raw_bytes": 281270
+  },
+  "ar-hover-camera_1.json.gz": {
+    "case_id": "ar-hover-camera",
+    "repeat": 1,
+    "project_id": "6341b5b1-ca9a-4e39-8b1b-9b6f7bb5a93a",
+    "outcome": "accepted",
+    "raw_sha256": "06e996f24e2242ae9e5d8a9c5cde1230d6a84d9ed2218c1d38d8038148353054",
+    "raw_bytes": 258792
+  },
+  "ar-hover-camera_2.json.gz": {
+    "case_id": "ar-hover-camera",
+    "repeat": 2,
+    "project_id": "d534bd57-e750-4500-842a-0d1f5358e550",
+    "outcome": "accepted",
+    "raw_sha256": "b485c808bb0d25bacf2cbb739cd122f9a8e6ef702c414de8324300365f247a52",
+    "raw_bytes": 253470
+  },
+  "ar-hover-camera_3.json.gz": {
+    "case_id": "ar-hover-camera",
+    "repeat": 3,
+    "project_id": "aacd9542-7d71-4c9f-a928-cd54ebb74b29",
+    "outcome": "accepted",
+    "raw_sha256": "1d229820ea092e5979f805bebc9b208e33ea73d9db53fd12258861d93c9c5d3f",
+    "raw_bytes": 255835
+  },
+  "ar-square-farm_1.json.gz": {
+    "case_id": "ar-square-farm",
+    "repeat": 1,
+    "project_id": "fe47d9a6-988e-4478-a4a7-33dbe9ce28e4",
+    "outcome": "accepted",
+    "raw_sha256": "c67c6a85aebb25c5e21e4f74d46c67e63e3c8e4e37fc8403ca8d05468faf2c6a",
+    "raw_bytes": 378844
+  },
+  "ar-square-farm_2.json.gz": {
+    "case_id": "ar-square-farm",
+    "repeat": 2,
+    "project_id": "7ce4cb89-0771-4416-9b0e-4f6ee828eb04",
+    "outcome": "accepted",
+    "raw_sha256": "2361334ff35fe1cb175ba051ae1719424cc3d102cd5ba73a5efb60d012a92d25",
+    "raw_bytes": 379248
+  },
+  "ar-square-farm_3.json.gz": {
+    "case_id": "ar-square-farm",
+    "repeat": 3,
+    "project_id": "e902e337-b8f9-483e-9140-d94a55a982ce",
+    "outcome": "accepted",
+    "raw_sha256": "4f8505dd83858dffcc4d0d7d8e6d56ecb79c033ac4747f6533e42f8921f301a8",
+    "raw_bytes": 388330
+  },
+  "ar-out-and-back_1.json.gz": {
+    "case_id": "ar-out-and-back",
+    "repeat": 1,
+    "project_id": "f4cea4ab-ba58-44dc-a400-f3b94cda0579",
+    "outcome": "accepted",
+    "raw_sha256": "e60c378a30e98a298c2fa60fc245223830a9f024b39fab0ee18a7630c76efba3",
+    "raw_bytes": 285662
+  },
+  "ar-out-and-back_2.json.gz": {
+    "case_id": "ar-out-and-back",
+    "repeat": 2,
+    "project_id": "8ba910a3-c6a4-40bb-91ec-2c84ff810925",
+    "outcome": "accepted",
+    "raw_sha256": "16754c77543232709a70f0a944973e7a840582be4eb7999b66a95f92cb2574f6",
+    "raw_bytes": 282506
+  },
+  "ar-out-and-back_3.json.gz": {
+    "case_id": "ar-out-and-back",
+    "repeat": 3,
+    "project_id": "9f1345c6-0f2e-4500-bc8b-db5a3a9e9b57",
+    "outcome": "failed_simulation",
+    "raw_sha256": "fa06e24531108468c9133020aa467dbe18dd6d37e1aa2885c75562d975d52b17",
+    "raw_bytes": 331856
+  },
+  "ar-octocopter-cinema_1.json.gz": {
+    "case_id": "ar-octocopter-cinema",
+    "repeat": 1,
+    "project_id": "7ac60d96-789b-452e-a7b7-0e33cfbcc6c9",
+    "outcome": "accepted",
+    "raw_sha256": "a94f79b68701f97008c68dcda02fe36f47cc8445c619d2481eb624f5ac065447",
+    "raw_bytes": 640635
+  },
+  "ar-octocopter-cinema_2.json.gz": {
+    "case_id": "ar-octocopter-cinema",
+    "repeat": 2,
+    "project_id": "9246f668-1dda-4c81-bdcd-ac7206d8ea6d",
+    "outcome": "accepted",
+    "raw_sha256": "895cced18c21744c94ab55c0e22ee9f7c8dbab45dbd7828cdc5b026a42ce4372",
+    "raw_bytes": 655830
+  },
+  "ar-octocopter-cinema_3.json.gz": {
+    "case_id": "ar-octocopter-cinema",
+    "repeat": 3,
+    "project_id": "fd5a2c16-d00f-4934-a69e-a3babff39956",
+    "outcome": "accepted",
+    "raw_sha256": "7b89ea7d393a85a92d7bdce5b0fb968841d3ec7e74420adef561eb904bb8b5bc",
+    "raw_bytes": 274996
+  },
+  "en-make-a-drone_1.json.gz": {
+    "case_id": "en-make-a-drone",
+    "repeat": 1,
+    "project_id": "906b4b99-2b3c-4e5b-9703-2499bd2bffc3",
+    "outcome": "accepted",
+    "raw_sha256": "97319a2d0ed721c164d8752f4ac63d0b0f98456212fd14c0081a5a428b0847e4",
+    "raw_bytes": 683961
+  },
+  "en-make-a-drone_2.json.gz": {
+    "case_id": "en-make-a-drone",
+    "repeat": 2,
+    "project_id": "c508cbfb-349a-4260-a4d3-5ca3769352a0",
+    "outcome": "accepted",
+    "raw_sha256": "368669934146ebe42a7b7a2d2a0749d259872a0f8e4fef27bffefe0edfc8821c",
+    "raw_bytes": 681161
+  },
+  "en-make-a-drone_3.json.gz": {
+    "case_id": "en-make-a-drone",
+    "repeat": 3,
+    "project_id": "e6155938-d448-495c-9c4a-4dba03bf36f3",
+    "outcome": "accepted",
+    "raw_sha256": "60d1c80ee77141507f4a04cbd08b0c7f34f01b65c3a727849653c8289dd64cbe",
+    "raw_bytes": 696155
+  },
+  "ar-good-drone_1.json.gz": {
+    "case_id": "ar-good-drone",
+    "repeat": 1,
+    "project_id": "1bcc9186-f715-4859-88d2-2802e43cf3df",
+    "outcome": "accepted",
+    "raw_sha256": "6595be360d70698d5502e0b0e4559e5121c051a56a231e5fe0ecf4868cdfec7f",
+    "raw_bytes": 681361
+  },
+  "ar-good-drone_2.json.gz": {
+    "case_id": "ar-good-drone",
+    "repeat": 2,
+    "project_id": "56b25470-d53b-40ee-9b36-68da0fcf6298",
+    "outcome": "accepted",
+    "raw_sha256": "15f032724106f99ccfe882fdddf4da39449773a166247e721991d7d1a53ac19c",
+    "raw_bytes": 329156
+  },
+  "ar-good-drone_3.json.gz": {
+    "case_id": "ar-good-drone",
+    "repeat": 3,
+    "project_id": "91525a4f-40f7-4170-8339-87dffb659b87",
+    "outcome": "accepted",
+    "raw_sha256": "540e3f5ca3d96c75eadd213855b40fec2a6a1bfb476fff87c8fae62626d897ab",
+    "raw_bytes": 683853
+  }
+}

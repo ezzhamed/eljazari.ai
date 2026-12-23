@@ -44,4 +44,4 @@ async def test_structured_renderer_keeps_speed_and_hover_geometry():
     for item in items(result.code):
         speed = next(k.value for k in item.keywords if k.arg == "speed_m_s")
         assert isinstance(speed, ast.Constant) and speed.value <= 3
-    assert "generation=ollama_plan" in result.constraints_applied
+    assert "generation=llm_plan" in result.constraints_applied

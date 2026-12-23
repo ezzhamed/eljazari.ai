@@ -110,16 +110,27 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # -- 2. Ollama ----------------------------------------------------------------
-Write-Step 'Ollama'
+# LLM_PROVIDER in .env can name a cloud provider; Ollama then only embeds the
+# reference designs, and generation works without it.
+$LlmProvider = 'ollama'
+$EnvFile = Join-Path $RepoRoot '.env'
+if (Test-Path $EnvFile) {
+    $line = Get-Content $EnvFile | Where-Object { $_ -match '^\s*LLM_PROVIDER\s*=' } | Select-Object -Last 1
+    if ($line) { $LlmProvider = ($line -split '=', 2)[1].Trim().Trim('"', "'").ToLower() }
+    if (-not $LlmProvider) { $LlmProvider = 'ollama' }
+}
+Write-Step "Ollama (model provider: $LlmProvider)"
 if (Test-Http "http://127.0.0.1:11434/api/tags") {
     Write-Ok 'already running'
 } elseif (Get-Command ollama -ErrorAction SilentlyContinue) {
     Start-Process -WindowStyle Hidden ollama -ArgumentList 'serve'
     if (-not (Wait-Http "http://127.0.0.1:11434/api/tags" 'ollama' 60)) {
-        Write-Warn2 'Design and code generation will not work without it.'
+        Write-Warn2 'Without it, add an API key under Settings > Models.'
     }
+} elseif ($LlmProvider -ne 'ollama') {
+    Write-Ok 'not installed, and not needed for generation'
 } else {
-    Write-Warn2 'ollama not installed - design and code generation will not work.'
+    Write-Warn2 'ollama not installed - use it, or add an API key under Settings > Models.'
 }
 
 # -- 3. API -------------------------------------------------------------------
@@ -148,6 +159,7 @@ if (Test-Http $WebUrl) {
         '-NoExit', '-NoProfile', '-Command',
         "Set-Location '$(Join-Path $RepoRoot 'apps\web')'; " +
         "`$host.UI.RawUI.WindowTitle = 'eljazari Web'; " +
+        "`$env:NEXT_PUBLIC_API_URL = 'http://127.0.0.1:$ApiPort'; " +
         "npm run dev -- -p $WebPort"
     )
     # Next compiles on first request, so this is the slowest step by far.

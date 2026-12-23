@@ -131,6 +131,8 @@ def _motor_xy_table(topology: str, arm_m: float) -> dict[str, tuple[float, float
     """
     d45 = arm_m * math.cos(math.radians(45))  # diagonal component
     d60 = arm_m * math.cos(math.radians(30))  # 60° component
+    c22 = arm_m * math.cos(math.radians(22.5))
+    s22 = arm_m * math.sin(math.radians(22.5))
 
     tables: dict[str, dict[str, tuple[float, float]]] = {
         "quadcopter": {
@@ -147,15 +149,18 @@ def _motor_xy_table(topology: str, arm_m: float) -> dict[str, tuple[float, float
             "rear_left": (-d60, -arm_m * 0.5),
             "rear_right": (-d60, arm_m * 0.5),
         },
+        # A regular octagon with an arm either side of the nose, every motor one
+        # arm length out. The front and rear pairs used to sit 0.57 arm lengths
+        # apart, so propellers that clear each other on the real frame overlapped.
         "octocopter": {
-            "front_left": (d45, -d45 * 0.4),
-            "front_right": (d45, d45 * 0.4),
-            "mid_left_front": (d45 * 0.4, -arm_m),
-            "mid_right_front": (d45 * 0.4, arm_m),
-            "mid_left_rear": (-d45 * 0.4, -arm_m),
-            "mid_right_rear": (-d45 * 0.4, arm_m),
-            "rear_left": (-d45, -d45 * 0.4),
-            "rear_right": (-d45, d45 * 0.4),
+            "front_left": (c22, -s22),
+            "front_right": (c22, s22),
+            "mid_left_front": (s22, -c22),
+            "mid_right_front": (s22, c22),
+            "mid_left_rear": (-s22, -c22),
+            "mid_right_rear": (-s22, c22),
+            "rear_left": (-c22, -s22),
+            "rear_right": (-c22, s22),
         },
         "tricopter": {
             "front_left": (d45, -d45),

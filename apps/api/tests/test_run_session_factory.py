@@ -19,6 +19,7 @@ from langgraph.graph import END, START, StateGraph
 from db.session import AsyncSessionLocal, current_session_factory, use_session_factory
 from graph.nodes import _persist_simulation_record
 from services import pipeline_runtime as runtime
+from services.llm_config import environment_config
 
 
 def test_shared_factory_outside_a_run():
@@ -117,6 +118,7 @@ async def test_new_run_installs_its_factory_for_the_graph():
     with (
         patch.object(runtime, "project_run_lock", _owned),
         patch.object(runtime, "_build_worker_session_factory", return_value=(engine, run_factory)),
+        patch.object(runtime, "_owner_llm_config", AsyncMock(return_value=environment_config())),
         patch.object(runtime._ORCHESTRATOR, "run", fake_run),
         patch.object(runtime, "_persist_pipeline_event", AsyncMock()),
         patch.object(runtime, "broadcast_to_project", AsyncMock()),
@@ -139,6 +141,7 @@ async def test_resumed_run_installs_its_factory_for_the_graph():
     orchestrator = runtime._ORCHESTRATOR
     with (
         patch.object(runtime, "_build_worker_session_factory", return_value=(engine, run_factory)),
+        patch.object(runtime, "_owner_llm_config", AsyncMock(return_value=environment_config())),
         patch.object(orchestrator, "is_awaiting_review", AsyncMock(return_value=True)),
         patch.object(orchestrator, "approve", AsyncMock()),
         patch.object(orchestrator, "resume", fake_resume),

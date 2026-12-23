@@ -24,6 +24,7 @@ After analysis the Injection Engine patches the code with:
 """
 
 import ast
+import difflib
 import json
 import math
 import re
@@ -860,6 +861,56 @@ class _ReachabilityAnalyser:
 # ═════════════════════════════════════════════════════════════════════════════
 
 
+def _loops_with_exit(code: str) -> set[int]:
+    """Lines of `while True` loops that can end: a return, a raise, or a break of their own.
+
+    The mission template waits in such a loop with a timeout. Matching the text
+    alone reported it as an infinite loop in every mission.
+    """
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return set()
+
+    def exits(nodes: list[ast.stmt], own: bool) -> bool:
+        for node in nodes:
+            if isinstance(node, (ast.Return, ast.Raise)) or (own and isinstance(node, ast.Break)):
+                return True
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            # A break inside a nested loop ends that loop, not this one.
+            nested = isinstance(node, (ast.While, ast.For, ast.AsyncFor))
+            for name in ("body", "handlers", "finalbody", "cases"):
+                children = getattr(node, name, [])
+                blocks = [getattr(c, "body", None) for c in children]
+                if name in ("handlers", "cases"):
+                    if any(block and exits(block, own) for block in blocks):
+                        return True
+                elif exits(children, own and not nested):
+                    return True
+            # The else of a nested loop belongs to the loop around it.
+            if exits(getattr(node, "orelse", []), own):
+                return True
+        return False
+
+    return {
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.While) and exits(node.body, True)
+    }
+
+
+def _lines_after_injection(original: str, modified: str) -> dict[int, int]:
+    """Where each line of the checked code is in the code the reviewer sees."""
+    before, after = original.splitlines(), modified.splitlines()
+    matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
+    return {
+        block.a + i + 1: block.b + i + 1
+        for block in matcher.get_matching_blocks()
+        for i in range(block.size)
+    }
+
+
 class _ComplianceChecker:
     """Loads flight_rules from YAML/JSON and checks code line-by-line."""
 
@@ -893,6 +944,7 @@ class _ComplianceChecker:
         violations: list[ComplianceViolation] = []
         warnings: list[ComplianceViolation] = []
         lines = code.splitlines()
+        bounded_loops = _loops_with_exit(code)
 
         for rule in self._rules:
             rule.get("patterns", [])
@@ -904,6 +956,8 @@ class _ComplianceChecker:
             # Forbidden pattern — flag every matching line
             for pat in forbidden:
                 for lineno, line in enumerate(lines, 1):
+                    if rule["id"] == "CR001" and lineno in bounded_loops:
+                        continue
                     if re.search(pat, line):
                         v = ComplianceViolation(
                             rule_id=rule["id"],
@@ -1295,6 +1349,12 @@ class SafeLLMSupervisionLayer:
             )
             for v in compliance_report.violations
         )
+
+        # The review shows the code with the protections in it.
+        shown_at = _lines_after_injection(code, injection_report.modified_code)
+        for issue in all_issues:
+            if issue.line_number is not None:
+                issue.line_number = shown_at.get(issue.line_number, issue.line_number)
 
         # Risk level
         risk = _compute_risk(all_issues)

@@ -46,4 +46,24 @@ describe('restoring a saved run', () => {
     expect(s.isRestoring).toBe(false)
     expect(s.error).toMatch(/different session/)
   })
+
+  it('shows that a run ended while the page was disconnected, and why', async () => {
+    useDroneStore.getState().setProjectId('p1')
+    useDroneStore.setState((s) => { s.currentPhase = 'design'; s.hitlPending = true })
+    const missing = new ApiError(404, 'not generated')
+    vi.spyOn(api, 'getProject').mockResolvedValue({ id: 'p1', name: 'Run', prompt: 'hover', status: 'failed' } as never)
+    vi.spyOn(api, 'getDesign').mockRejectedValue(missing)
+    vi.spyOn(api, 'getCode').mockRejectedValue(missing)
+    vi.spyOn(api, 'getSimulationResults').mockRejectedValue(missing)
+    vi.spyOn(api, 'getFlightLogs').mockRejectedValue(missing)
+    vi.spyOn(api, 'getPerformanceReport').mockResolvedValue({
+      overall_score: null, metrics: {}, recommendations: [], failure: 'The server restarted.',
+    } as never)
+
+    await useDroneStore.getState().hydrateFromBackend('p1')
+    const s = useDroneStore.getState()
+    expect(s.currentPhase).toBe('error')
+    expect(s.hitlPending).toBe(false)
+    expect(s.failure).toBe('The server restarted.')
+  })
 })

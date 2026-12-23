@@ -4,18 +4,50 @@ The published robustness benchmark from the engineering plan (M5): Arabic and En
 
 - Prompts and the correct outcome for each category, fixed before any run:
   - [`benchmarks/prompt_suite_v1.json`](../benchmarks/prompt_suite_v1.json) (runs 1 and 2);
-  - [`benchmarks/prompt_suite_v2.json`](../benchmarks/prompt_suite_v2.json) (run 3). It keeps every v1 prompt, moves two cases and adds two, each change recorded in the file.
+  - [`benchmarks/prompt_suite_v2.json`](../benchmarks/prompt_suite_v2.json) (runs 3 and 4). It keeps every v1 prompt, moves two cases and adds two, each change recorded in the file.
 - Harness: [`apps/api/scripts/run_benchmark.py`](../apps/api/scripts/run_benchmark.py). Telemetry archive: [`apps/api/scripts/export_benchmark_telemetry.py`](../apps/api/scripts/export_benchmark_telemetry.py).
 - Each run has its own directory under `benchmarks/results/`:
   - [`2026-09-25-v1/`](../benchmarks/results/2026-09-25-v1): run 1, before the fixes;
   - [`2026-09-25-v2/`](../benchmarks/results/2026-09-25-v2): run 2, after them;
-  - [`2026-09-29-v3/`](../benchmarks/results/2026-09-29-v3): run 3, on suite v2. Its two stopped attempts are kept in [`2026-09-29-v3-aborted/`](../benchmarks/results/2026-09-29-v3-aborted) and [`2026-09-29-v3-aborted-2/`](../benchmarks/results/2026-09-29-v3-aborted-2), each with the reason it stopped.
+  - [`2026-09-29-v3/`](../benchmarks/results/2026-09-29-v3): run 3, on suite v2. Its two stopped attempts are kept in [`2026-09-29-v3-aborted/`](../benchmarks/results/2026-09-29-v3-aborted) and [`2026-09-29-v3-aborted-2/`](../benchmarks/results/2026-09-29-v3-aborted-2), each with the reason it stopped;
+  - [`2026-10-26-v4/`](../benchmarks/results/2026-10-26-v4): run 4, suite v2 again, with the stale-stream, disarm and battery-reserve checks.
 - Each directory holds:
   - `report.md`: generated tables;
   - `summary.json`;
   - `runs.jsonl`: one record per run, with the requested-versus-flown comparison;
   - `environment.json`: host, model digests, PX4/Gazebo/MAVSDK versions, code state;
   - `telemetry/`: raw SITL telemetry of every flight, gzip, with SHA-256 of the originals.
+
+## Status in 2.0.0
+
+No full benchmark run has been made with 2.0.0. It changed the design prompt, added design checks and more checks in the gate, and moved the octocopter's motors. The runs below describe the versions they name.
+
+**Prompt to flight (2026-12-23).** Nine requests went through the app, with the default local models and real PX4/Gazebo SITL in Docker, on the development machine. This is a check that the process works, not a success rate. The first pass found defects in the gate and the planner, which were fixed (see the changelog); the table shows each request's result after the fixes that concern it.
+
+| Request | Result | Measured in flight |
+| --- | --- | --- |
+| Quadcopter, 150 g, hover 20 s at 10 m | Accepted | Held 20.9 s, landing error 0.06 m |
+| Quadcopter, 200 g, hover 20 s at 10 m (Arabic) | Accepted | Held 19.9 s, landing error 0.06 m |
+| Quadcopter, 300 g, 20 m square at 15 m | Accepted | Largest path error 0.52 m |
+| Hexacopter, 1 kg, 40 m east at 20 m, hover 10 s there | Accepted | Came within 0.11 m, held 11.5 s |
+| Octocopter, 2 kg, hover at 10 m (Arabic) | Accepted | Held 10.9 s, never more than 0.08 m from home |
+| Quadcopter, 120 g, 30 m north at 12 m (Arabic) | Accepted | Came within 0.63 m |
+| Quadcopter, 250 g, 25 m west at 15 m, hover 8 s there (Arabic) | Accepted | Came within 0.08 m, held 9.6 s |
+| Quadcopter, 2 kg, hover for 5 hours | Refused | Best of 3,792 part combinations: 4 min |
+| Fixed-wing survey plane | Refused | Topology not supported |
+
+None of the aircraft in the table was the local model's own design. `gemma3:4b` proposed one that failed the design checks, or did not answer in time, and the deterministic baseline was flown. One model design passed the checks in the first pass, with a 2300 KV motor on 10-inch propellers; the tip-speed check was added because of it.
+
+**Local model check (2026-12-23).** Before keeping the local defaults, a newer model was tried on four suite prompts, once each, on the development machine. It covers the model's first answer only, without component selection or flight. One answer per prompt is too few to rank models; it was enough not to change a default.
+
+| Role | Model | Result | Time per answer |
+| --- | --- | --- | --- |
+| Design | `gemma3:4b` (default) | 2 of 4 passed the design checks | 66–77 s |
+| Design | `qwen3.5:9b` | 1 of 4 passed | 118–141 s |
+| Mission | `qwen2.5-coder:7b` (default) | all 3 flyable missions planned as asked | 42–94 s |
+| Mission | `qwen3.5:9b` | 2 of 3; the third added three empty legs | 64–108 s |
+
+One of the four prompts asks for 50 kg for 4 hours, which no design can meet; failing the checks is the right outcome there. When a local design fails its checks, the deterministic baseline replaces it.
 
 ## Runs 1 and 2 (suite v1)
 
@@ -63,6 +95,66 @@ Both results stand as published. Two things have changed that bear on reading th
   - Suite v1 stays unchanged, so the two runs remain comparable.
   - A suite v2 has to redefine those cases before the next run. Its answer is whether the catalog can carry that payload, not a topology refusal.
 
+## Run 4 (2026-10-26/27, suite v2)
+
+48 runs, all recorded; no crash, no timeout; 2 h 29 min in total. The suite, PX4, Gazebo and MAVSDK are those of run 3.
+
+What else changed since run 3:
+- **The code.** It now has the stale-stream, disarm and battery-reserve checks ([SIMULATION_ACCEPTANCE.md](SIMULATION_ACCEPTANCE.md)). The run used the application code committed as `f041cab`. `environment.json` records it as `93caeb9` plus the then-uncommitted diff, because it was captured before that commit; only documentation changed in between.
+- **The model server.** Ollama 0.40.11 (run 3: 0.34.4).
+- **`gemma3:4b`.** Re-pulled on 2026-10-10 with digest `c30276f7…`; run 3 had `a2af6cc3…`. The `qwen2.5-coder:7b` and `llama3.2` digests are unchanged.
+
+So a difference from run 3 cannot be put down to the code alone.
+
+| Category | Run 3 | Run 4 |
+|---|---|---|
+| supported | 20/21, 95% (77–99%) | **20/21, 95% (77–99%)**; the six v1 quadcopter cases 17/18, `ar-octocopter-cinema` 3/3 |
+| impossible | 15/15, 100% (80–100%) | **15/15, 100% (80–100%)**, every outcome as in run 3 |
+| unsupported | 6/6, 100% (61–100%) | **6/6, 100% (61–100%)**, both cases at selection |
+| ambiguous (not scored) | 6 flew | 6 flew; «make me a drone» flew a quadcopter 3/3 (a hexacopter 3/3 in run 3) |
+| Arabic / English (scored) | 20/21 / 21/21 | 20/21 / 21/21 |
+| Supported wall time p50 / p95 | 282 s / 418 s | 270 s / 377 s |
+
+- **The scores repeat; the failure moved.** Run 3's supported failure was `ar-octocopter-cinema` #3; run 4's is `ar-out-and-back` #3 (finding 1).
+- **No wrong acceptance in either run.** No impossible or unsupported request flew, and every accepted flight carried the requested payload at the requested altitude.
+- **Run 3's other findings.** The tricopter and the fixed wing are now refused with a message that names the topology: «A tricopter is not supported: generated aircraft are flat X quadcopters, hexacopters or octocopters…». The degenerate hover did not recur. The gate now names that cause and lets the graph regenerate the code; this is unit-tested, but this run did not exercise it.
+
+**Every accepted flight against its mission:**
+
+| Case | Path error (max) | Altitude RMSE | Altitude flown |
+| --- | --- | --- | --- |
+| Hovers (10 m) | 0.04–0.07 m | 0.07–0.08 m | 10.01–10.02 m |
+| Out-and-back (12 m), 5 accepted | 0.28–0.35 m | 0.09–0.11 m | 12.03–12.05 m |
+| Squares (15 m) | 0.52–0.63 m | 0.09–0.10 m | 15.04–15.05 m |
+| Octocopter, 2 kg (10 m) | 0.28–0.89 m | 0.05–0.07 m | 10.05 m |
+| Ambiguous flights (15 m) | 0.30–0.89 m | 0.08–0.13 m | 15.02–15.06 m |
+
+- **The largest path error** is 0.89 m against the 1 m limit, in an octocopter run (0.887 m) and an ambiguous one (0.893 m). Run 3's largest was 0.94 m.
+- **Disarm.** All 27 flights, including the rejected one, ended with PX4 disarming the landed vehicle.
+- **Battery.** The lowest battery in every flight was 50%: that is SITL's simulated floor, so the reserve check was never close.
+- **Stale streams.** No sample had a stale stream. Over all flights the oldest stream ages were:
+
+  | Streams | Oldest age | Limit |
+  |---|---|---|
+  | position, attitude and the other 10 Hz streams | 0.13 s | 1.0 s |
+  | battery, GPS | 0.55 s | 1.5 s |
+  | in-air, landed state, flight mode, armed | 1.06 s | 3.0 s |
+- **Retries and fallbacks.** One run needed a retry (finding 1), and one ambiguous run (`ar-good-drone` #2) flew the code agent's template.
+
+### Findings
+
+#### 1. One supported failure: the code model moved a stated altitude
+
+`ar-out-and-back` #3 asked, in Arabic, for an out-and-back at 12 m with 120 g.
+- **The first code** was rejected by the safety check: a waypoint at 1.0 m, below the 2 m minimum, and an infinite loop.
+- **The second code** passed it. It took off to 12 m, climbed to **24 m** for the far waypoint 30 m north, and came back at 12 m.
+- **Where the altitude came from.** The code agent binds a stated altitude as the plan's base altitude. The LLM's plan can still give each segment a vertical offset (`down_m`), which the agent adds on top: here 12 m up on the way out and 12 m down on the way back.
+- **PX4 flew the mission as written.** It climbed 12 m over home before heading north, then descended along the return leg.
+- **The gate rejected it** with «Flew to 24.0 m; the request asked for 12 m (±1.2 m)». That is the cause.
+- **A second reason misled the retry decision.** The gate also reported an altitude RMSE of 5.63 m. That figure measures PX4 climbing in place against an altitude that the gate interpolates along the leg; it is not a tracking error. The gate treats altitude tracking as not fixable by a code change, so the graph stopped instead of regenerating the code, although the requested altitude alone would have allowed a retry.
+
+The other two runs of the case, and all three English ones, flew 12 m and passed.
+
 ## Run 3 (2026-09-29/30, suite v2)
 
 48 runs, all recorded; no crash, no timeout. Code `17e02d3e`; same models, digests, PX4 and Gazebo as runs 1 and 2. The acceptance gate now also compares every flight with its approved code's mission ([SIMULATION_ACCEPTANCE.md](SIMULATION_ACCEPTANCE.md)).
@@ -89,7 +181,7 @@ The categories changed from v1, so this is not a like-for-like comparison with r
 
 - The octocopter's 0.94 m against a 1 m limit is the smallest margin in the run.
 - The altitudes are the estimator's height above home. Runs 1 and 2 recorded the barometer-biased value (10.6–10.8 m for «10 m»).
-- Supported wall time: p50 282 s, p95 435 s. It is not comparable with runs 1 and 2, whose design stage re-embedded the reference corpus each time.
+- Supported wall time: p50 282 s, p95 418 s. It is not comparable with runs 1 and 2, whose design stage re-embedded the reference corpus each time.
 - One run needed a retry (`ar-out-and-back` #3).
 
 ### Findings

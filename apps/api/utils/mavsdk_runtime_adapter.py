@@ -82,7 +82,9 @@ class MAVSDKRuntimeAdapter:
         await self._wait_for_altitude(min_alt_m=max(1.0, altitude_m * 0.5), timeout_s=30.0)
         return True
 
-    async def fly_to_relative(self, north_m: float, east_m: float, down_m: float) -> bool:
+    async def fly_to_relative(
+        self, north_m: float, east_m: float, down_m: float, hold_s: float = 0.0
+    ) -> bool:
         position = await self._sample(self.telemetry.position)
         target_rel_alt_m = max(
             2.0,
@@ -108,6 +110,7 @@ class MAVSDKRuntimeAdapter:
             target_rel_alt_m,
             timeout_s=max(25.0, math.hypot(north_m, east_m) / 3.0),
         )
+        await asyncio.sleep(hold_s)
         return True
 
     async def land(self) -> bool:

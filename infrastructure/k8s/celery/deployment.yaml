@@ -45,15 +45,9 @@ spec:
             timeoutSeconds: 10
             failureThreshold: 3
           volumeMounts:
-            - name: data-volume
-              mountPath: /app/data
-              readOnly: true
             - name: storage-volume
               mountPath: /app/storage
       volumes:
-        - name: data-volume
-          configMap:
-            name: drone-data
         - name: storage-volume
           persistentVolumeClaim:
             claimName: storage-pvc

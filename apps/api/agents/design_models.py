@@ -14,14 +14,16 @@ from pydantic import BaseModel, Field
 
 
 class CenterBody(BaseModel):
-    length: float = Field(180.0, description="Body length in mm")
-    width: float = Field(120.0, description="Body width in mm")
-    height: float = Field(45.0, description="Body height in mm")
+    length: float = Field(180.0, gt=0, description="Body length in mm")
+    width: float = Field(120.0, gt=0, description="Body width in mm")
+    height: float = Field(45.0, gt=0, description="Body height in mm")
 
 
 class FrameSpec(BaseModel):
     type: str = Field("X", description="Frame geometry: X | H | Y | V | X8")
-    arm_length_mm: float = Field(250.0, description="Arm length from centre to motor in mm")
+    arm_length_mm: float = Field(
+        250.0, gt=0, le=3000, description="Arm length from centre to motor in mm"
+    )
     center_body: CenterBody = Field(default_factory=CenterBody)
 
 

@@ -31,6 +31,7 @@ from agents.orchestrator import Orchestrator
 from config.settings import settings
 from graph.state import initial_state
 from graph.workflow import workflow  # Sync dev workflow with MemorySaver
+from services.llm_config import PROVIDERS, current_llm_config
 
 SEP = "=" * 80
 LINE = "-" * 80
@@ -85,21 +86,18 @@ async def run_cli_pipeline(args: argparse.Namespace) -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # Configure safety limits and default models via env / settings overrides
-    if args.design_model:
-        os.environ["OLLAMA_DESIGN_MODEL"] = args.design_model
-    if args.code_model:
-        os.environ["OLLAMA_CODE_MODEL"] = args.code_model
-    if args.eval_model:
-        os.environ["OLLAMA_EVAL_MODEL"] = args.eval_model
+    if args.provider:
+        settings.llm_provider = args.provider
+    # An explicit model wins for whichever provider is configured.
+    settings.llm_design_model = args.design_model or settings.llm_design_model
+    settings.llm_code_model = args.code_model or settings.llm_code_model
+    settings.llm_eval_model = args.eval_model or settings.llm_eval_model
     if args.max_speed:
         os.environ["MAX_SPEED_MS"] = str(args.max_speed)
     if args.max_weight:
         os.environ["MAX_WEIGHT_LIMIT"] = str(args.max_weight)
 
     # Reload/apply settings to make sure downstream agents read overrides
-    settings.ollama_design_model = os.getenv("OLLAMA_DESIGN_MODEL", settings.ollama_design_model)
-    settings.ollama_code_model = os.getenv("OLLAMA_CODE_MODEL", settings.ollama_code_model)
-    settings.ollama_eval_model = os.getenv("OLLAMA_EVAL_MODEL", settings.ollama_eval_model)
     settings.max_speed_ms = float(os.getenv("MAX_SPEED_MS", settings.max_speed_ms))
 
     # Initialize Orchestrator. We force use_postgres=False to run in memory
@@ -114,9 +112,13 @@ async def run_cli_pipeline(args: argparse.Namespace) -> int:
     print(f"\nOutput Directory: {output_dir.absolute()}")
     print(f"Auto-Approve    : {args.auto_approve}")
     print("Models Used     :")
-    print(f"  • Design: {settings.ollama_design_model}")
-    print(f"  • Code  : {settings.ollama_code_model}")
-    print(f"  • Eval  : {settings.ollama_eval_model}")
+    llm = current_llm_config()
+    if llm.spec.needs_key and not llm.api_key:
+        print(f"Error: {llm.spec.label} needs {llm.spec.key_setting.upper()} in the environment.")
+        return 1
+    print(f"  • Design: {llm.describe('design')}")
+    print(f"  • Code  : {llm.describe('code')}")
+    print(f"  • Eval  : {llm.describe('eval')}")
     print(LINE)
 
     # 1. Start pipeline execution
@@ -411,19 +413,24 @@ def main():
         help="Enable automatic approval for human review (HITL) gateways.",
     )
     parser.add_argument(
+        "--provider",
+        choices=sorted(PROVIDERS),
+        help="Model provider; its API key is read from the environment or .env.",
+    )
+    parser.add_argument(
         "--design-model",
         type=str,
-        help="Specify the Ollama model for the Design phase (e.g. gemma3:4b).",
+        help="Model for the design phase, as the provider names it.",
     )
     parser.add_argument(
         "--code-model",
         type=str,
-        help="Specify the Ollama model for Code generation (e.g. qwen2.5-coder:7b).",
+        help="Model for mission planning and code.",
     )
     parser.add_argument(
         "--eval-model",
         type=str,
-        help="Specify the Ollama model for Simulation evaluation (e.g. llama3.2:3b).",
+        help="Model for simulation evaluation.",
     )
     parser.add_argument(
         "--max-speed", type=float, help="Specify maximum allowed airspeed (m/s) override."

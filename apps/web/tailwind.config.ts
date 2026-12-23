@@ -71,19 +71,23 @@ const config: Config = {
           DEFAULT: 'hsl(var(--card))',
           foreground: 'hsl(var(--card-foreground))',
         },
-        /* Subtle warm-sand brand accent (replaces the old emerald). Used
-           sparingly for active/live states and key actions. */
+        /* The two flat greys of the window chrome, and links. */
+        window: 'hsl(var(--window))',
+        chat: 'hsl(var(--chat))',
+        link: 'hsl(var(--link) / <alpha-value>)',
+        popover: 'hsl(var(--popover))',
+        /* A cool accent for live states and data; actions are white. */
         brand: {
-          100: '#f3ecde',
-          200: '#e8dcc6',
-          300: '#dcc9a8',
-          400: '#cdb892',
-          500: '#b89b6e',
-          600: '#9c8154',
-          700: '#7e673f',
-          800: '#5f4e30',
-          900: '#3f3420',
-          DEFAULT: '#b89b6e',
+          100: '#e3efff',
+          200: '#c6dfff',
+          300: '#a3c9ff',
+          400: '#7fb2ff',
+          500: '#5a98f5',
+          600: '#3f79d6',
+          700: '#315ea8',
+          800: '#28487d',
+          900: '#1f3455',
+          DEFAULT: '#5a98f5',
         },
       },
       borderRadius: {

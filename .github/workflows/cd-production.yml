@@ -20,7 +20,7 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/eljazari.ai
-  K8S_NAMESPACE: eljazari
+  K8S_NAMESPACE: droneprompt
 
 jobs:
   # ── Gate: confirm input ────────────────────────────────────────────────────
@@ -29,12 +29,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Verify confirmation
+        env:
+          CONFIRM_INPUT: ${{ github.event.inputs.confirm }}
+          IMAGE_TAG_INPUT: ${{ github.event.inputs.image_tag }}
         run: |
-          if [ "${{ github.event.inputs.confirm }}" != "DEPLOY" ]; then
+          if [ "$CONFIRM_INPUT" != "DEPLOY" ]; then
             echo "❌ Confirmation input must be exactly 'DEPLOY'"
             exit 1
           fi
-          echo "✅ Confirmation accepted — deploying ${{ github.event.inputs.image_tag }}"
+          if ! printf '%s' "$IMAGE_TAG_INPUT" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+            echo "❌ Invalid image_tag format: $IMAGE_TAG_INPUT"
+            exit 1
+          fi
+          echo "✅ Confirmation accepted — deploying $IMAGE_TAG_INPUT"
 
   # ── Deploy ─────────────────────────────────────────────────────────────────
   deploy-production:
@@ -45,14 +52,16 @@ jobs:
       name: production
       url: https://eljazari.ai
     permissions:
-      contents: read
+      contents: write
       deployments: write
 
     steps:
       - uses: actions/checkout@v4
 
       - name: Set image tag
-        run: echo "IMAGE_TAG=${{ github.event.inputs.image_tag }}" >> $GITHUB_ENV
+        env:
+          IMAGE_TAG_INPUT: ${{ github.event.inputs.image_tag }}
+        run: echo "IMAGE_TAG=$IMAGE_TAG_INPUT" >> $GITHUB_ENV
 
       - name: Set up kubectl
         uses: azure/setup-kubectl@v4
@@ -73,21 +82,28 @@ jobs:
       - name: Run DB migrations (with backup trigger)
         run: |
           echo "Triggering pre-deploy DB backup..."
-          kubectl create job db-backup-${{ env.IMAGE_TAG }} \
-            --from=cronjob/db-backup \
-            -n ${{ env.K8S_NAMESPACE }} || echo "Backup job not found, skipping"
+          if kubectl get cronjob/db-backup -n "${{ env.K8S_NAMESPACE }}" >/dev/null 2>&1; then
+            kubectl delete job "db-backup-${{ env.IMAGE_TAG }}" -n "${{ env.K8S_NAMESPACE }}" --ignore-not-found
+            kubectl create job "db-backup-${{ env.IMAGE_TAG }}" \
+              --from=cronjob/db-backup \
+              -n "${{ env.K8S_NAMESPACE }}"
+          else
+            echo "Backup cronjob not found, skipping"
+          fi
 
           echo "Running migrations..."
-          kubectl run db-migrate-${{ env.IMAGE_TAG }} \
-            --image=${{ env.IMAGE_PREFIX }}/api:${{ env.IMAGE_TAG }} \
-            --namespace=${{ env.K8S_NAMESPACE }} \
+          kubectl delete pod "db-migrate-${{ env.IMAGE_TAG }}" \
+            -n "${{ env.K8S_NAMESPACE }}" --ignore-not-found
+          kubectl run "db-migrate-${{ env.IMAGE_TAG }}" \
+            --image="${{ env.IMAGE_PREFIX }}/api:${{ env.IMAGE_TAG }}" \
+            --namespace="${{ env.K8S_NAMESPACE }}" \
             --restart=Never \
-            --command -- alembic upgrade head \
             --env="DATABASE_URL=${{ secrets.PRODUCTION_DATABASE_URL }}" \
             --wait \
-            --timeout=300s
-          kubectl logs db-migrate-${{ env.IMAGE_TAG }} -n ${{ env.K8S_NAMESPACE }}
-          kubectl delete pod db-migrate-${{ env.IMAGE_TAG }} -n ${{ env.K8S_NAMESPACE }}
+            --timeout=300s \
+            --command -- alembic upgrade head
+          kubectl logs "db-migrate-${{ env.IMAGE_TAG }}" -n "${{ env.K8S_NAMESPACE }}"
+          kubectl delete pod "db-migrate-${{ env.IMAGE_TAG }}" -n "${{ env.K8S_NAMESPACE }}" --ignore-not-found
 
       - name: Rolling deployment — API
         run: |
@@ -124,7 +140,7 @@ jobs:
           curl -sf "$PROD_URL/api/version"
           echo ""
           echo "--- Frontend ---"
-          curl -sf "https://eljazari.ai/" | grep -q "eljazari" && echo "PASS: frontend reachable"
+          curl -sf "https://eljazari.ai/" | grep -qi "eljazari" && echo "PASS: frontend reachable"
 
       - name: Rollback on failure
         if: failure()
@@ -134,6 +150,8 @@ jobs:
           kubectl rollout undo deployment/web -n ${{ env.K8S_NAMESPACE }}
           kubectl rollout undo deployment/celery-worker -n ${{ env.K8S_NAMESPACE }}
           kubectl rollout status deployment/api -n ${{ env.K8S_NAMESPACE }} --timeout=5m
+          kubectl rollout status deployment/web -n ${{ env.K8S_NAMESPACE }} --timeout=5m
+          kubectl rollout status deployment/celery-worker -n ${{ env.K8S_NAMESPACE }} --timeout=5m
           echo "✅ Rollback complete"
 
       - name: Tag release on success

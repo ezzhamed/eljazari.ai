@@ -1,8 +1,8 @@
 """eljazari.ai code generation agent.
 
 This agent keeps the legacy GSCE prompt path for mocked tests, but uses a
-direct Ollama JSON plan in real runs and renders deterministic MAVSDK code
-from that plan.
+direct JSON plan in real runs and renders deterministic MAVSDK code from that
+plan.
 """
 
 import asyncio
@@ -12,9 +12,9 @@ import logging
 import math
 import os
 import re
+from dataclasses import replace
 from typing import Any
 
-from langchain_ollama import OllamaLLM
 from pydantic import BaseModel, Field, field_validator
 from tenacity import (
     retry,
@@ -25,7 +25,9 @@ from tenacity import (
 
 from config.settings import settings
 from pipelines.code_generator import GCSECodeGenerator
-from services.llm_service import LLMService
+from agents.llm_schemas import MISSION_PLAN_SCHEMA
+from services.llm_config import current_llm_config
+from services.llm_service import LLMService, RoleLLM, llm_budget_s
 from utils.mission_parser import (
     MissionWaypointSegment,
     build_square_relative_waypoints,
@@ -37,9 +39,12 @@ logger = logging.getLogger(__name__)
 
 LEGACY_LLM_TIMEOUT_S = 45
 DIRECT_LLM_TIMEOUT_S = 180
+PLAN_MAX_TOKENS = 1000
 DEFAULT_CRUISE_SPEED_MS = 5.0
 DEFAULT_ALTITUDE_M = 15.0
 DEFAULT_GEOFENCE_M = 250.0
+# «Hover at 10 m, then land», when the request gives no time.
+DEFAULT_HOVER_S = 10.0
 MAX_RENDERED_SEGMENTS = 120
 
 
@@ -118,12 +123,7 @@ class CodeGenerationAgent:
     """Generate validated PX4 mission code from a natural-language request."""
 
     def __init__(self) -> None:
-        self.llm = OllamaLLM(
-            base_url=settings.ollama_base_url,
-            model=settings.ollama_code_model,
-            temperature=0.1,
-            client_kwargs={"timeout": LEGACY_LLM_TIMEOUT_S},
-        )
+        self.llm = RoleLLM("code", temperature=0.1, timeout_s=LEGACY_LLM_TIMEOUT_S)
         self.generator = GCSECodeGenerator(self.llm)
         self.llm_service = LLMService(timeout_s=DIRECT_LLM_TIMEOUT_S)
 
@@ -251,7 +251,8 @@ class CodeGenerationAgent:
                 mission, constraints, plan, feedback, fallback=False
             )
         except Exception as exc:
-            logger.warning("Code generation fallback engaged: %s", exc)
+            # A timeout has no text of its own; its type says what happened.
+            logger.warning("Code generation fallback engaged: %s: %s", type(exc).__name__, exc)
             rendered = self._fallback_result(mission, constraints, feedback)
 
         # Phase 8.5: rewrite any legacy skill-API calls the LLM might still
@@ -331,7 +332,7 @@ class CodeGenerationAgent:
                 constraints=constraints,
                 feedback=feedback,
             ),
-            timeout=LEGACY_LLM_TIMEOUT_S,
+            timeout=llm_budget_s(LEGACY_LLM_TIMEOUT_S),
         )
 
         if not code.strip():
@@ -361,10 +362,11 @@ class CodeGenerationAgent:
         prompt = self._build_direct_prompt(mission, constraints, design_tree, feedback)
         raw = await self.llm_service.generate(
             prompt,
-            model=settings.ollama_code_model,
+            role="code",
             temperature=0.1,
-            response_format="json",
-            options={"num_predict": 400},
+            schema=MISSION_PLAN_SCHEMA,
+            schema_name="mission_plan",
+            max_tokens=PLAN_MAX_TOKENS,
             request_timeout=DIRECT_LLM_TIMEOUT_S,
         )
         parsed = self._extract_json_object(raw)
@@ -436,6 +438,8 @@ class CodeGenerationAgent:
         cruise_speed_ms = round(self._clamp_float(requested_speed, 2.0, max_speed_ms), 1)
 
         geofence_floor = spec.geofence_radius_m or DEFAULT_GEOFENCE_M
+        if spec.destination_ne_m is not None:
+            geofence_floor = max(geofence_floor, 1.25 * math.hypot(*spec.destination_ne_m))
         geofence_radius_m = round(
             float(
                 constraints.get(
@@ -447,17 +451,13 @@ class CodeGenerationAgent:
 
         # An explicit stationary hover is not a survey path. Preserve its dwell
         # independently of an upper duration limit or model-authored waypoints.
-        stationary_hover = spec.hover_duration_s is not None and not re.search(
-            r"\b(square|survey|north|south|east|west|waypoint|forward|backward|circle|orbit|route|patrol|move|moving|fly|travel)\b"
-            r"|مربع|مسار|شمال|جنوب|شرق|غرب|نقط[ةه]|دائر[ةه]|تطير|يطير|تتحرك|يتحرك|تنتقل|ينتقل|دوري[ةه]",
-            spec.normalized.lower(),
-        )
-        if stationary_hover:
+        if spec.stationary:
+            hover_s = spec.hover_duration_s or DEFAULT_HOVER_S
             if spec.altitude_m is not None:
                 if not 2.0 <= spec.altitude_m <= max_altitude_m:
                     raise ValueError("Requested hover altitude exceeds supported mission bounds")
                 altitude_m = spec.altitude_m
-            duration = spec.hover_duration_s + 25.0  # takeoff/landing estimate
+            duration = hover_s + 25.0  # takeoff/landing estimate
             limit = constraints.get("max_duration_s")
             if limit is not None and duration > float(limit):
                 raise ValueError(
@@ -470,10 +470,10 @@ class CodeGenerationAgent:
                 "cruise_speed_ms": cruise_speed_ms,
                 "geofence_radius_m": geofence_radius_m,
                 "segments": [MissionWaypointSegment("hover", 0.0, 0.0)],
-                "hold_time_s": spec.hover_duration_s,
+                "hold_time_s": hover_s,
                 "estimated_duration_s": duration,
                 "estimated_distance_m": 0.0,
-                "target_duration_s": spec.hover_duration_s,
+                "target_duration_s": hover_s,
                 "camera_required": spec.camera_required,
                 "topology": spec.topology,
                 "use_case": spec.use_case,
@@ -483,6 +483,8 @@ class CodeGenerationAgent:
         base_segments = self._ensure_return_home(base_segments)
         if not base_segments:
             base_segments = self._ensure_return_home(self._default_segments(spec))
+        if spec.hover_duration_s is not None:
+            base_segments = self._with_requested_hover(spec, base_segments)
 
         target_duration_s = requested_duration_s
         if target_duration_s <= 0:
@@ -515,7 +517,10 @@ class CodeGenerationAgent:
             hold_time_s = max(hold_time_s, remaining / len(expanded_segments))
 
         hold_time_s = round(hold_time_s, 1)
-        estimated_duration_s = round(travel_time_s + hold_time_s * len(expanded_segments) + 25.0, 1)
+        requested_hold_s = sum(segment.hold_s for segment in expanded_segments)
+        estimated_duration_s = round(
+            travel_time_s + hold_time_s * len(expanded_segments) + requested_hold_s + 25.0, 1
+        )
 
         if target_duration_s > 0:
             estimated_duration_s = round(max(estimated_duration_s, target_duration_s), 1)
@@ -576,6 +581,12 @@ class CodeGenerationAgent:
             action = "capture" if spec.camera_required else "fly"
             return build_square_relative_waypoints(spec.square_size_m, action=action)
 
+        if spec.destination_ne_m is not None:
+            # The request names the place, so the model does not get to move it.
+            north_m, east_m = spec.destination_ne_m
+            action = "capture" if spec.camera_required else "fly"
+            return [MissionWaypointSegment("destination", north_m, east_m, action=action)]
+
         raw_waypoints = raw_plan.get("waypoints", [])
         if isinstance(raw_waypoints, list):
             segments = self._segments_from_raw(raw_waypoints)
@@ -583,6 +594,31 @@ class CodeGenerationAgent:
                 return segments
 
         return self._default_segments(spec)
+
+    @staticmethod
+    def _with_requested_hover(
+        spec: Any, segments: list[MissionWaypointSegment]
+    ) -> list[MissionWaypointSegment]:
+        """Hold where the request asks: every waypoint, or the one it flew out to.
+
+        A square ends where it began, so its hover is at the last corner.
+        """
+        if spec.hover_at_every_waypoint:
+            held = set(range(len(segments)))
+        elif spec.square_size_m:
+            held = {len(segments) - 1}
+        else:
+            north = east = 0.0
+            reach = []
+            for segment in segments:
+                north += segment.north_m
+                east += segment.east_m
+                reach.append(math.hypot(north, east))
+            held = {reach.index(max(reach))}
+        return [
+            replace(segment, hold_s=float(spec.hover_duration_s)) if i in held else segment
+            for i, segment in enumerate(segments)
+        ]
 
     def _segments_from_raw(self, raw_waypoints: list[Any]) -> list[MissionWaypointSegment]:
         segments: list[MissionWaypointSegment] = []
@@ -654,6 +690,7 @@ class CodeGenerationAgent:
                         east_m=segment.east_m,
                         down_m=segment.down_m,
                         action=segment.action,
+                        hold_s=segment.hold_s,
                     )
                 )
         return expanded
@@ -671,11 +708,13 @@ class CodeGenerationAgent:
         waypoints = self._build_absolute_waypoints(plan["segments"], plan["altitude_m"])
 
         constraints_applied = [
-            f"generation={'fallback' if fallback else 'ollama_plan'}",
+            f"generation={'fallback' if fallback else 'llm_plan'}",
             f"max_altitude={plan['altitude_m']:.1f}",
             f"geofence_radius={plan['geofence_radius_m']:.1f}",
             f"cruise_speed={plan['cruise_speed_ms']:.1f}",
         ]
+        if not fallback:
+            constraints_applied.insert(1, f"model={current_llm_config().describe('code')}")
         if plan["target_duration_s"] > 0:
             constraints_applied.append(f"target_duration={plan['target_duration_s']:.1f}")
         if constraints.get("max_duration_s") is not None:
@@ -741,7 +780,8 @@ class CodeGenerationAgent:
                         "        await drone.fly_to_relative("
                         f"north_m={segment.north_m:.1f}, "
                         f"east_m={segment.east_m:.1f}, "
-                        f"down_m={segment.down_m:.1f})"
+                        f"down_m={segment.down_m:.1f}"
+                        + (f", hold_s={segment.hold_s:.1f})" if segment.hold_s > 0 else ")")
                     ),
                 ]
             )

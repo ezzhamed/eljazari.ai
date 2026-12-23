@@ -7,6 +7,7 @@ from .simulation import Simulation, SimulatorType, SimulationStatus
 from .flight_log import FlightLog, LogType
 from .monitor_report import MonitorReport, AnalysisType, Severity
 from .agent_log import AgentLog, AgentLogStatus
+from .llm_settings import UserLLMSettings
 
 __all__ = [
     "Project",
@@ -25,4 +26,5 @@ __all__ = [
     "Severity",
     "AgentLog",
     "AgentLogStatus",
+    "UserLLMSettings",
 ]

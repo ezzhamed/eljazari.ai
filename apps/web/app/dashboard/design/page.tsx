@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { ArrowRight, Battery, Box, Braces, Cpu, Gauge, Layers, Package, Weight } from 'lucide-react'
-import { ReviewCard } from '@/components/app/AgentPanel'
+import { ReviewCard } from '@/components/app/ReviewCard'
 import { RestoringState } from '@/components/app/RestoringState'
 import { Badge, type BadgeTone } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
@@ -61,7 +61,7 @@ export default function DesignPage() {
         icon={Layers}
         description={
           view?.method
-            ? `How it was made: ${METHOD_LABEL[view.method] ?? view.method}.`
+            ? `${METHOD_LABEL[view.method] ?? view.method}.${view.rejected ? ` ${view.rejected}.` : ''}`
             : 'The airframe and components the Design agent chose, and its performance estimate.'
         }
         status={<Badge tone={status.tone} dot={designStatus === 'generating' ? 'pulse' : designStatus !== 'pending'}>{status.label}</Badge>}
@@ -78,7 +78,7 @@ export default function DesignPage() {
           <EmptyState
             icon={Layers}
             title="No design yet"
-            description="The design appears here when the Design agent finishes. Start a run from the home page."
+            description="The design appears here when the Design agent finishes. Describe a drone in the conversation to start."
           />
         </Card>
       ) : (
@@ -164,7 +164,7 @@ export default function DesignPage() {
               />
               <div className="relative min-h-0 flex-1">
                 <div className="absolute inset-0">
-                  <DroneViewer />
+                  <DroneViewer still />
                 </div>
               </div>
             </Card>

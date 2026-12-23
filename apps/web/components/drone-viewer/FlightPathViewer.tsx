@@ -1,7 +1,7 @@
 'use client'
 
 /** Telemetry-driven flight scene with live monitoring and recording playback. */
-import { useMemo, Suspense, useState, useEffect } from 'react'
+import { useMemo, useRef, Suspense, useState, useEffect } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, Text, Sky, Line } from '@react-three/drei'
 import * as THREE from 'three'
@@ -11,7 +11,10 @@ import {
   Orbit, Maximize2, Minimize2, Radio, ArrowUp, Gauge, Battery, Navigation, X,
 } from 'lucide-react'
 import { useFlightPath, WaypointInfo } from '@/lib/hooks/useFlightPath'
-import { ParametricDroneMesh } from './DroneViewer'
+import { useDroneStore } from '@/lib/stores/drone-store'
+import { EMPTY_PARAMS } from '@/lib/stores/design-params-store'
+import { ASSEMBLED, DroneModel, type ModelMotion } from './DroneModel'
+import { resolveDesign } from './resolve-design'
 import styles from './FlightPathViewer.module.css'
 
 type CameraMode = 'chase' | 'orbit' | 'fpv'
@@ -114,6 +117,11 @@ function TravellingDrone({
   theme: EnvTheme
 }) {
   const isDay = theme === 'day'
+  const tree = useDroneStore((s) => s.design?.design_tree)
+  const design = useMemo(() => resolveDesign(tree, EMPTY_PARAMS), [tree])
+  // Drawn at one readable size whatever the airframe: the path is scaled too.
+  const motion = useRef<ModelMotion>({ intro: ASSEMBLED, exploded: 0, propeller: 0, gimbal: 0 })
+  useFrame((_, dt) => { motion.current.propeller += Math.min(dt, 0.05) * 26 })
 
   // Height above ground
   const alt = Math.max(0, position.y)
@@ -168,17 +176,12 @@ function TravellingDrone({
 
       {/* ── 3D Aircraft Model ─────────────────────────────────── */}
       <group position={position} rotation={rotation} scale={0.75}>
-        <ParametricDroneMesh
-          viewMode="solid"
-          propSpeed={22}
-          animateProps
-          selectedComponent={null}
-          onSelect={() => {}}
-          armScaleOverride={1}
-        />
+        <group scale={1.7 / design.spanM}>
+          <DroneModel design={design} motion={motion} />
+        </group>
 
-        {/* Navigation lights: Red Port (Left Wing), Green Starboard (Right Wing) */}
-        <group position={[-0.85, 0.02, 0.06]}>
+        {/* Navigation lights: red to port (+x here, the nose being +z), green to starboard */}
+        <group position={[0.85, 0.02, 0.06]}>
           <mesh>
             <sphereGeometry args={[0.035, 8, 8]} />
             <meshBasicMaterial color="#ef4444" />
@@ -186,7 +189,7 @@ function TravellingDrone({
           <pointLight color="#ef4444" intensity={1.5} distance={1.2} />
         </group>
 
-        <group position={[0.85, 0.02, 0.06]}>
+        <group position={[-0.85, 0.02, 0.06]}>
           <mesh>
             <sphereGeometry args={[0.035, 8, 8]} />
             <meshBasicMaterial color="#22c55e" />

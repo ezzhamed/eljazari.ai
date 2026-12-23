@@ -188,6 +188,8 @@ export interface FlightValidation {
     model_instance?: string | null;
     validation_scope?: string | null;
     simulated_total_mass_kg?: number | null;
+    /** From the catalogue parts that flew. */
+    hover_endurance_min?: number | null;
     identity_attested: boolean;
   };
   /** "linux_namespaces" when the mission ran in the sandbox. */

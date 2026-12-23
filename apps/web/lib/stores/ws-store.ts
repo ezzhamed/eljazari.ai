@@ -8,10 +8,10 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import { io, Socket } from 'socket.io-client'
 import { useDroneStore } from './drone-store'
-import { api, getToken } from '@/lib/api'
+import { getToken } from '@/lib/api'
 import { WS_BASE_URL } from '@/lib/config'
 
-interface PhaseChangedPayload { phase: string; project_id: string; feedback?: string; restarted?: boolean }
+interface PhaseChangedPayload { reason?: string | null; phase: string; project_id: string; feedback?: string; restarted?: boolean }
 interface DesignReadyPayload { project_id: string; data: Record<string, unknown> }
 interface CodeReadyPayload { project_id: string; data: { code: string; iteration?: number } }
 interface SafetyReportPayload { project_id: string; data: Record<string, unknown> }
@@ -33,8 +33,6 @@ interface WSStore {
 }
 
 const WS_URL = WS_BASE_URL
-const autoApprovalSent = new Set<string>()
-const autoApprovalInFlight = new Set<string>()
 
 /** Prefix used to recognise our own connection errors so `connect` can clear them. */
 const WS_ERROR_PREFIX = 'WebSocket connection failed'
@@ -110,41 +108,6 @@ function setReviewState(phase: 'review_design' | 'review_code', payload: Record<
   })
 }
 
-function autoApproveReview(phase: 'review_design' | 'review_code', projectId: string) {
-  const key = `${projectId}:${phase}`
-  if (autoApprovalSent.has(key) || autoApprovalInFlight.has(key)) return
-  autoApprovalInFlight.add(key)
-
-  window.setTimeout(async () => {
-    // Re-check after delay in case another event already handled it
-    if (autoApprovalSent.has(key)) {
-      autoApprovalInFlight.delete(key)
-      return
-    }
-    autoApprovalSent.add(key)
-    try {
-      if (phase === 'review_design') {
-        logActivity('HITL', 'running', 'Auto-approving generated design and continuing to URDF.')
-        await api.approveDesign(projectId)
-      } else {
-        logActivity('HITL', 'running', 'Auto-approving safety-checked code and starting simulation.')
-        await api.approveCode(projectId)
-      }
-    } catch (err) {
-      // 409 = pipeline already advanced past this phase — not a real error
-      const status = (err as any)?.response?.status ?? (err as any)?.status
-      if (status === 409 || status === 400) return
-      const message = err instanceof Error ? err.message : 'Auto approval failed'
-      useDroneStore.setState((state: any) => {
-        state.error = message
-      })
-      logActivity('HITL', 'error', message)
-    } finally {
-      autoApprovalInFlight.delete(key)
-    }
-  }, 700)
-}
-
 export const useWSStore = create<WSStore>((set, get) => ({
   socket: null,
   connected: false,
@@ -157,7 +120,10 @@ export const useWSStore = create<WSStore>((set, get) => ({
       if (currentProjectId && currentProjectId !== projectId) {
         existing.emit('leave_project', { project_id: currentProjectId })
       }
+      existing.removeAllListeners()
       existing.disconnect()
+      telemetryBuffer.length = 0
+      connectFailures = 0
     }
 
     const token = getToken()
@@ -165,12 +131,17 @@ export const useWSStore = create<WSStore>((set, get) => ({
       path: '/socket.io',
       transports: ['websocket', 'polling'],
       auth: token ? { token } : {},
-      reconnectionAttempts: 10,
+      // A server restart can take longer than any fixed number of attempts.
+      reconnectionAttempts: Infinity,
       reconnectionDelay: 1_000,
     })
 
+    let connectedBefore = false
     socket.on('connect', () => {
       set({ connected: true })
+      // Events sent while the connection was down are gone; read the saved state.
+      if (connectedBefore) void useDroneStore.getState().hydrateFromBackend(projectId)
+      connectedBefore = true
       connectFailures = 0
       socket.emit('join_project', { project_id: projectId })
       // Clear a stale connection error. socket.io reconnects on its own, and an
@@ -223,7 +194,8 @@ export const useWSStore = create<WSStore>((set, get) => ({
           if (d.phase === 'design') state.designStatus = 'generating'
           if (d.phase === 'code_generation') state.codeStatus = 'generating'
           if (d.phase === 'simulation') state.simulationStatus = 'running'
-          if (d.phase === 'complete') {
+          if (d.phase === 'error') state.failure = d.reason ?? null
+          if (d.phase === 'complete' || d.phase === 'error') {
             state.hitlPending = false
             state.hitlRequest = null
           }
@@ -359,17 +331,16 @@ export const useWSStore = create<WSStore>((set, get) => ({
       store().addLog(`[error] ${d.phase ? `(${d.phase}) ` : ''}${d.message}`)
     })
 
-    set({ socket, projectId })
+    set({ socket, projectId, connected: false })
   },
 
   disconnect: () => {
     const { socket, projectId } = get()
     if (socket) {
       if (projectId) socket.emit('leave_project', { project_id: projectId })
+      socket.removeAllListeners()
       socket.disconnect()
     }
-    autoApprovalSent.clear()
-    autoApprovalInFlight.clear()
     telemetryBuffer.length = 0
     set({ socket: null, connected: false, projectId: null })
   },

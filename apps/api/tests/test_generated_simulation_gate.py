@@ -125,3 +125,93 @@ async def test_report_exposes_block_without_success_score(monkeypatch):
     assert report["flight_validation_status"] == "blocked"
     assert report["flight_validation_reason"] == "Not ready"
     assert report["resolved_drone_sha256"] == "abc"
+
+
+@pytest.mark.asyncio
+async def test_the_report_of_a_blocked_run_is_saved_without_a_flight():
+    """Reloading the page used to show a finished run with no report and no reason."""
+    from uuid import uuid4
+
+    from services.pipeline_runtime import _persist_monitor_report
+
+    report = {"overall_score": None, "flight_validation_status": "blocked"}
+    with patch("services.pipeline_runtime.MonitorReportRepository") as repository:
+        save = repository.return_value.create_from_schema = AsyncMock()
+        await _persist_monitor_report(None, uuid4(), {"monitor_report": report})
+        saved = save.await_args.args[0]
+        assert saved.simulation_id is None
+        assert saved.findings["flight_validation_status"] == "blocked"
+
+        # Any other report still needs the flight it describes.
+        save.reset_mock()
+        await _persist_monitor_report(None, uuid4(), {"monitor_report": {"overall_score": 80}})
+        save.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("lock_free", "at_gate", "still_active", "failed"),
+    [
+        (True, False, True, 1),
+        (False, False, True, 0),
+        (True, True, True, 0),
+        (True, False, False, 0),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_run_cut_off_by_a_restart_is_marked_failed(
+    lock_free, at_gate, still_active, failed
+):
+    """Its project used to stay "designing" for good, with no run behind it."""
+    from contextlib import asynccontextmanager
+    from datetime import datetime, timezone
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+
+    from services import pipeline_runtime as runtime
+
+    project_id = uuid4()
+
+    @asynccontextmanager
+    async def lock(_):
+        yield lock_free
+
+    listed, rechecked = MagicMock(), MagicMock()
+    listed.scalars.return_value.all.return_value = [project_id]
+    rechecked.scalar_one_or_none.return_value = project_id if still_active else None
+    db = MagicMock(execute=AsyncMock(side_effect=[listed, rechecked]))
+
+    @asynccontextmanager
+    async def session():
+        yield db
+
+    with (
+        patch.object(runtime, "AsyncSessionLocal", session),
+        patch.object(runtime, "project_run_lock", lock),
+        patch.object(runtime._ORCHESTRATOR, "is_awaiting_review", AsyncMock(return_value=at_gate)),
+        patch.object(runtime, "_persist_pipeline_event", AsyncMock()) as persist,
+    ):
+        assert await runtime.fail_interrupted_runs(datetime.now(timezone.utc)) == failed
+    assert persist.await_count == failed
+    if failed:
+        event = persist.await_args.args[1]
+        assert event["event"] == "pipeline_failed" and "restarted" in event["data"]["reason"]
+
+
+@pytest.mark.asyncio
+async def test_a_simulation_container_gets_the_current_mission_runner():
+    """An image built from an older version flew with that version's runner."""
+    from services import docker_sim
+
+    with patch.object(docker_sim, "_docker", AsyncMock(return_value=(0, ""))) as docker:
+        await docker_sim._install_runner("run-1", "box")
+    copied = {call.args[1].replace("\\", "/").rsplit("/", 1)[1] for call in docker.await_args_list}
+    assert copied == set(docker_sim.RUNNER_FILES)
+    assert {call.args[2] for call in docker.await_args_list} == {"box:/opt/eljazari/utils/"}
+
+    with (
+        patch.object(docker_sim, "_docker", AsyncMock(return_value=(1, "no such file"))),
+        patch.object(docker_sim, "stop", AsyncMock()) as stop,
+        pytest.raises(RuntimeError, match="mission runner"),
+    ):
+        await docker_sim._install_runner("run-1", "box")
+    stop.assert_awaited_once()
